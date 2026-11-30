@@ -227,7 +227,7 @@ async function publishYoutube(env: Env, userId: string, video: any, script: any)
   const metadata = {
     snippet: {
       title,
-      description: String(config.description_prefix || 'Internet-culture rants, memes and commentary.') + '\n\n#roblox #shorts',
+      description: String(config.description_prefix || 'Internet-culture rants, memes and commentary.') + '\n\n#internetculture #shorts',
       categoryId: '20',
       tags: ['Internet Culture', 'Memes', 'Commentary', 'Shorts'],
     },
