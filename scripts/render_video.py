@@ -120,6 +120,12 @@ def main():
     voice_key = voice_rows[0]["r2_key"]
     captions_key = voice_key.rsplit(".", 1)[0] + ".captions.json"
 
+    settings_rows = request_json("GET", "automation_settings?select=voice_volume_db,music_volume_db&user_id=eq."
+                                + urllib.parse.quote(USER_ID))
+    settings = settings_rows[0] if settings_rows else {}
+    voice_volume = float(settings.get("voice_volume_db") or 0)
+    music_volume = float(settings.get("music_volume_db") if settings.get("music_volume_db") is not None else -18)
+
     footage_rows = request_json("GET", "footage_assets?select=id,r2_key,use_count&user_id=eq."
                                  + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
     if not footage_rows:
@@ -158,10 +164,10 @@ def main():
         video_filter = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,ass=" + str(ass_file)
         command += ["-t", str(duration), "-vf", video_filter, "-map", "0:v:0"]
         if music:
-            command += ["-filter_complex", "[1:a]volume=1.0[voice];[2:a]volume=-18dB[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+            command += ["-filter_complex", f"[1:a]volume={voice_volume}dB[voice];[2:a]volume={music_volume}dB[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2[aout]",
                         "-map", "[aout]"]
         else:
-            command += ["-map", "1:a:0"]
+            command += ["-af", f"volume={voice_volume}dB", "-map", "1:a:0"]
         command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", "30",
                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
                     "-movflags", "+faststart", str(output)]
