@@ -156,7 +156,8 @@ function useRows(table: string, user: User, refreshKey: number, order = 'created
     let live = true;
     setLoading(true);
     supabase!.from(table).select('*').eq('user_id', user.id).order(order, { ascending: false }).limit(100)
-      .then(({ data, error: err }) => { if (!live) return; setRows(data || []); setError(err?.message || ''); setLoading(false); });
+      .then(({ data, error: err }) => { if (!live) return; setRows(data || []); setError(err?.message || ''); setLoading(false); })
+      .catch((err: unknown) => { if (!live) return; setError(err instanceof Error ? err.message : 'Could not load workspace data.'); setLoading(false); });
     return () => { live = false; };
   }, [table, user.id, refreshKey, order]);
   return { rows, loading, error };
@@ -187,6 +188,8 @@ function Generate({ user, notify }: { user: User; notify: (s:string)=>void }) {
   const [tone,setTone]=useState('Funny + relatable');
   const [length,setLength]=useState('30–40 seconds');
   const [busy,setBusy]=useState(false);
+  const [lastScript,setLastScript]=useState<Row|null>(null);
+  const [renderBusy,setRenderBusy]=useState(false);
   async function createDraft(e:FormEvent) {
     e.preventDefault();
     if (!topic.trim()) return;
@@ -196,11 +199,23 @@ function Generate({ user, notify }: { user: User; notify: (s:string)=>void }) {
       const response = await fetch(workerUrl+'/api/generate/script',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${data.session?.access_token || ''}`},body:JSON.stringify({topic,tone,length})});
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Script generation failed');
-      notify('Script created successfully.'); setTopic('');
+      setLastScript(result.script); notify('Script saved. Review it, then generate the voiceover.'); setTopic('');
     } catch (err) { notify(err instanceof Error ? err.message : 'Could not generate script.'); }
     finally { setBusy(false); }
   }
-  return <><PageHeading eyebrow="CREATE" title="Make something worth watching." detail="Give the story idea. RantLoop handles the production flow."/><div className="generate-layout"><form className="panel generate-form" onSubmit={createDraft}><div className="form-section-title"><div className="step-chip">01</div><div><b>What's the rant about?</b><p>Start with a relatable Roblox moment or story.</p></div></div><label className="field-label">VIDEO IDEA<textarea value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Example: When your friend says 'one last game' and keeps you online for 3 more hours…" rows={5} required/></label><div className="form-two"><label className="field-label">TONE<select value={tone} onChange={e=>setTone(e.target.value)}><option>Funny + relatable</option><option>Chaotic storytelling</option><option>Unfiltered rant</option><option>Dry humour</option></select></label><label className="field-label">VIDEO LENGTH<select value={length} onChange={e=>setLength(e.target.value)}><option>25–30 seconds</option><option>30–40 seconds</option><option>40–45 seconds</option></select></label></div><div className="generate-footer"><span><ShieldCheck size={14}/> Original scripts. No copied creator content.</span><button className="primary-button" disabled={busy || !topic.trim()}>{busy?'Generating…':'Generate script'}<Sparkles size={16}/></button></div></form><div className="generate-aside"><div className="panel preview-card"><div className="preview-top"><span>OUTPUT PREVIEW</span><span className="preview-dot"/></div><div className="phone-preview"><div className="phone-screen"><div className="game-sky"><div className="game-platform p1"/><div className="game-platform p2"/><div className="game-player"/></div><div className="caption-preview">BRO, WHY DOES THIS<br/><em>ALWAYS HAPPEN?</em></div><div className="phone-controls"><i/><i/><i/></div></div></div><div className="preview-caption"><b>9:16 vertical format</b><span>Roblox gameplay · Voiceover · Captions · Music</span></div></div><div className="note-card"><Zap size={16}/><div><b>One render. Two platforms.</b><p>The same finished MP4 is used for your Instagram Reel and YouTube Short.</p></div></div></div></div></>;
+  async function createVoiceover() {
+    if (!lastScript?.id) return;
+    setRenderBusy(true);
+    try {
+      const { data } = await supabase!.auth.getSession();
+      const response = await fetch('/api/generate/voiceover', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (data.session?.access_token || '') }, body: JSON.stringify({ script_id: lastScript.id }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Voiceover generation failed');
+      notify('Voiceover created. Render job dispatched.');
+    } catch (err) { notify(err instanceof Error ? err.message : 'Could not start rendering.'); }
+    finally { setRenderBusy(false); }
+  }
+  return <><PageHeading eyebrow="CREATE" title="Make something worth watching." detail="Give the story idea. RantLoop handles the production flow."/><div className="generate-layout"><form className="panel generate-form" onSubmit={createDraft}><div className="form-section-title"><div className="step-chip">01</div><div><b>What's the rant about?</b><p>Start with a relatable Roblox moment or story.</p></div></div><label className="field-label">VIDEO IDEA<textarea value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Example: When your friend says 'one last game' and keeps you online for 3 more hours…" rows={5} required/></label><div className="form-two"><label className="field-label">TONE<select value={tone} onChange={e=>setTone(e.target.value)}><option>Funny + relatable</option><option>Chaotic storytelling</option><option>Unfiltered rant</option><option>Dry humour</option></select></label><label className="field-label">VIDEO LENGTH<select value={length} onChange={e=>setLength(e.target.value)}><option>25–30 seconds</option><option>30–40 seconds</option><option>40–45 seconds</option></select></label></div><div className="generate-footer"><span><ShieldCheck size={14}/> Original scripts. No copied creator content.</span><button className="primary-button" disabled={busy || !topic.trim()}>{busy?'Generating…':'Generate script'}<Sparkles size={16}/></button></div></form><div className="generate-aside">{lastScript && <div className="panel script-preview-card"><div className="preview-top"><span>GENERATED SCRIPT</span><Status value={lastScript.status}/></div><h3>{lastScript.title}</h3><p className="script-preview-hook">{lastScript.hook}</p><p className="script-preview-text">{lastScript.narration}</p><button className="primary-button full" onClick={createVoiceover} disabled={renderBusy}>{renderBusy?'Creating voiceover…':'Generate voiceover + render'}<AudioLines size={16}/></button></div>}<div className="panel preview-card"><div className="preview-top"><span>OUTPUT PREVIEW</span><span className="preview-dot"/></div><div className="phone-preview"><div className="phone-screen"><div className="game-sky"><div className="game-platform p1"/><div className="game-platform p2"/><div className="game-player"/></div><div className="caption-preview">BRO, WHY DOES THIS<br/><em>ALWAYS HAPPEN?</em></div><div className="phone-controls"><i/><i/><i/></div></div></div><div className="preview-caption"><b>9:16 vertical format</b><span>Roblox gameplay · Voiceover · Captions · Music</span></div></div><div className="note-card"><Zap size={16}/><div><b>One render. Two platforms.</b><p>The same finished MP4 is used for your Instagram Reel and YouTube Short.</p></div></div></div></div></>;
 }
 function VideoLibrary({user,refreshKey}:{user:User;refreshKey:number}) {
   const {rows,loading,error}=useRows('videos',user,refreshKey);
@@ -222,6 +237,50 @@ function Publishing({user,refreshKey}:{user:User;refreshKey:number}) {
   const {rows,loading,error}=useRows('publishing_jobs',user,refreshKey);
   return <><PageHeading eyebrow="DISTRIBUTION" title="Publishing history" detail="Track each platform independently. A failed upload never blocks the other one."/><div className="platform-cards"><div className="platform-card"><div className="platform-logo yt">▶</div><div><b>YouTube Shorts</b><span>{rows.filter(r=>r.platform==='youtube'&&r.status==='succeeded').length} published</span></div></div><div className="platform-card"><div className="platform-logo ig">◎</div><div><b>Instagram Reels</b><span>{rows.filter(r=>r.platform==='instagram'&&r.status==='succeeded').length} published</span></div></div></div><div className="panel"><div className="panel-head"><div><h2>All publishing jobs</h2><p>{rows.length} platform uploads recorded</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title="No uploads yet" detail="Once publishing is connected, each YouTube and Instagram upload will be tracked here."/>:<div className="table-wrap"><table><thead><tr><th>PLATFORM</th><th>STATUS</th><th>CREATED</th><th>POST LINK</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><b className="platform-name">{r.platform==='youtube'?'▶ YouTube Shorts':'◎ Instagram Reels'}</b></td><td><Status value={r.status}/></td><td className="muted-cell">{dateLabel(r.created_at)}</td><td>{r.external_url?<a className="table-link" href={r.external_url} target="_blank" rel="noreferrer">View post <ArrowUpRight size={13}/></a>:'—'}</td></tr>)}</tbody></table></div>}</div></>;
 }
+function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
+  const [values,setValues]=useState({gemini:'',fish_audio:'',fish_audio_voice:''});
+  const [statuses,setStatuses]=useState<Row[]>([]);
+  const [saving,setSaving]=useState('');
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let live=true;
+    supabase!.auth.getSession().then(async ({data})=>{
+      try {
+        const response=await fetch('/api/credentials',{headers:{Authorization:'Bearer '+(data.session?.access_token||'')}});
+        const result=await response.json();
+        if(!response.ok) throw new Error(result.error||'Could not load credential status.');
+        if(live)setStatuses(result.credentials||[]);
+      } catch(err) { if(live)notify(err instanceof Error?err.message:'Could not load credential status.'); }
+      finally { if(live)setLoading(false); }
+    });
+    return ()=>{live=false;};
+  },[user.id]);
+  async function save(provider:'gemini'|'fish_audio'|'fish_audio_voice') {
+    const secret=values[provider].trim();
+    if(!secret){notify('Enter the credential first.');return;}
+    setSaving(provider);
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const response=await fetch('/api/credentials',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({provider,secret})});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Could not save credential.');
+      setValues(v=>({...v,[provider]:''}));
+      setStatuses(current=>[...current.filter(x=>x.provider!==provider),{provider,masked_hint:result.masked_hint,status:'unverified'}]);
+      notify('Credential saved securely.');
+    } catch(err) {notify(err instanceof Error?err.message:'Could not save credential.');}
+    finally {setSaving('');}
+  }
+  const fields=[
+    {key:'gemini' as const,label:'Gemini API key',detail:'Used to write original scripts',placeholder:'Paste Gemini API key'},
+    {key:'fish_audio' as const,label:'Fish Audio API key',detail:'Used to generate narration',placeholder:'Paste Fish Audio API key'},
+    {key:'fish_audio_voice' as const,label:'Fish Audio voice / model ID',detail:'The voice model ID to use for narration',placeholder:'Paste your Fish Audio voice ID'},
+  ];
+  return <div className="credential-fields">{fields.map(field=>{
+    const status=statuses.find(item=>item.provider===field.key);
+    return <div className="credential-row" key={field.key}><div className="credential-copy"><b>{field.label}</b><span>{field.detail}</span><small>{loading?'Checking…':status?('Saved · '+(status.masked_hint||'••••')+' · '+status.status):'Not connected'}</small></div><div className="credential-input"><input type="password" autoComplete="off" value={values[field.key]} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))} placeholder={field.placeholder}/><button className="secondary-button" onClick={()=>save(field.key)} disabled={saving===field.key}>{saving===field.key?'Saving…':'Save'}</button></div></div>;
+  })}</div>;
+}
+
 function SettingsPage({user,notify}:{user:User;notify:(s:string)=>void}) {
   const [settings,setSettings]=useState<Row|null>(null);
   const [loading,setLoading]=useState(true);
@@ -237,6 +296,6 @@ function SettingsPage({user,notify}:{user:User;notify:(s:string)=>void}) {
   return <><PageHeading eyebrow="PREFERENCES" title="Settings" detail="Control your production schedule, audio mix and connected services." action={<button className="primary-button" onClick={save} disabled={saving}>{saving?'Saving…':'Save changes'}<Check size={15}/></button>}/><div className="settings-layout"><div className="settings-main">
     <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><Gauge size={18}/></div><div><h2>Automation</h2><p>Set your daily production target and enable scheduled runs.</p></div></div><div className="setting-row"><div><b>Enable automatic production</b><span>When enabled, scheduled slots can create videos automatically.</span></div><button className={cn('toggle',settings.enabled&&'toggle-on')} onClick={()=>update('enabled',!settings.enabled)} aria-label="Toggle automation"><i/></button></div><div className="setting-row"><div><b>Daily video target</b><span>Maximum number of new videos each day.</span></div><select className="compact-select" value={settings.daily_target} onChange={e=>update('daily_target',Number(e.target.value))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n} videos</option>)}</select></div><div className="setting-row"><div><b>Scheduled times</b><span>Times use your workspace timezone (Asia/Kolkata).</span></div><div className="time-slots">{(settings.schedule_times||[]).map((time:string,i:number)=><input key={i} type="time" value={time} onChange={e=>update('schedule_times',settings.schedule_times.map((t:string,j:number)=>j===i?e.target.value:t))}/>)}</div></div></section>
     <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><AudioLines size={18}/></div><div><h2>Audio mix</h2><p>Keep narration clear while background music stays subtle.</p></div></div><div className="range-row"><div><b>Voiceover volume</b><span>{settings.voice_volume_db} dB</span></div><input type="range" min="-6" max="6" step="1" value={settings.voice_volume_db} onChange={e=>update('voice_volume_db',Number(e.target.value))}/></div><div className="range-row"><div><b>Background music volume</b><span>{settings.music_volume_db} dB</span></div><input type="range" min="-30" max="-8" step="1" value={settings.music_volume_db} onChange={e=>update('music_volume_db',Number(e.target.value))}/></div></section>
-    <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><Sparkles size={18}/></div><div><h2>Connected services</h2><p>Provider credentials will be encrypted and handled server-side.</p></div></div>{[{name:'Gemini',detail:'Script generation',initial:'G'},{name:'Fish Audio',detail:'Voiceover generation',initial:'F'},{name:'YouTube',detail:'Shorts publishing',initial:'▶'},{name:'Instagram',detail:'Reels publishing',initial:'◎'}].map(item=><div className="service-row" key={item.name}><div className="service-badge">{item.initial}</div><div><b>{item.name}</b><span>{item.detail}</span></div><span className="status status-neutral"><i/> Not connected</span></div>)}<div className="service-footnote"><ShieldCheck size={14}/> Credential entry is intentionally unavailable until the secure Worker API is deployed. Never paste provider keys into this dashboard yet.</div></section>
+    <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><Sparkles size={18}/></div><div><h2>AI provider credentials</h2><p>Saved encrypted on the server. Values are never sent back to the browser.</p></div></div><CredentialFields user={user} notify={notify}/><div className="service-footnote"><ShieldCheck size={14}/> Gemini and Fish Audio keys are encrypted with AES-256-GCM before database storage. Do not add YouTube or Instagram credentials yet; publishing remains disabled.</div></section>
     </div><aside className="settings-aside"><div className="panel settings-tip"><div className="tip-icon"><ShieldCheck size={19}/></div><b>Your keys stay private.</b><p>Provider secrets are never meant to be stored in browser storage or sent directly to the database from the frontend.</p></div><div className="panel settings-tip"><div className="tip-icon"><Clock3 size={19}/></div><b>Automation is off by default.</b><p>Scheduled generation won't run until the backend scheduler is deployed and you explicitly enable it.</p></div></aside></div></>;
 }
