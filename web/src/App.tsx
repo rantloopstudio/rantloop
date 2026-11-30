@@ -12,16 +12,15 @@ const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | un
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 const workerUrl = ((import.meta.env.VITE_WORKER_URL as string | undefined) || '').replace(/\/$/, '');
 
-type Page = 'Overview' | 'Generate' | 'Video Library' | 'Scripts' | 'Footage Library' | 'Music Library' | 'Publishing History' | 'Settings';
+type Page = 'Overview' | 'Video Library' | 'Scripts' | 'Footage Library' | 'Music Library' | 'Publishing History' | 'Settings';
 type Row = Record<string, any>;
-const validPages: Page[] = ['Overview', 'Generate', 'Video Library', 'Scripts', 'Footage Library', 'Music Library', 'Publishing History', 'Settings'];
+const validPages: Page[] = ['Overview', 'Video Library', 'Scripts', 'Footage Library', 'Music Library', 'Publishing History', 'Settings'];
 function pageFromLocation(): Page {
   const candidate = decodeURIComponent(window.location.hash.replace(/^#\/?/, ''));
   return validPages.includes(candidate as Page) ? candidate as Page : 'Overview';
 }
 const navigation: { label: Page; icon: typeof LayoutDashboard; group: string }[] = [
   { label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
-  { label: 'Generate', icon: Sparkles, group: 'WORKSPACE' },
   { label: 'Video Library', icon: Video, group: 'WORKSPACE' },
   { label: 'Scripts', icon: FileText, group: 'WORKSPACE' },
   { label: 'Footage Library', icon: Film, group: 'ASSETS' },
@@ -103,9 +102,8 @@ export default function App() {
       <header className="topbar"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><div className="breadcrumb">Workspace <span>/</span> <b>{page}</b></div><div className="topbar-right"><span className="system-status"><i/> Systems idle</span><button className="icon-button" title="Refresh data" onClick={() => setRefreshKey(v => v + 1)}><RefreshCw size={16}/></button><div className="top-avatar">{(session.user.email?.[0] || 'U').toUpperCase()}</div></div></header>
       <div className="page-content" key={page}>
         {page === 'Overview' && <Overview user={session.user} refreshKey={refreshKey} go={navigatePage} />}
-        {page === 'Generate' && <Generate user={session.user} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Video Library' && <VideoLibrary user={session.user} refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
-        {page === 'Scripts' && <Scripts user={session.user} refreshKey={refreshKey} notify={notify}/>}
+        {page === 'Scripts' && <Scripts user={session.user} refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Footage Library' && <AssetLibrary user={session.user} kind="footage_assets" refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Music Library' && <AssetLibrary user={session.user} kind="music_assets" refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Publishing History' && <Publishing user={session.user} refreshKey={refreshKey}/>}
@@ -185,47 +183,13 @@ function Overview({ user, refreshKey, go }: { user: User; refreshKey: number; go
     { label: 'Publishing actions', value: posted, note: 'Instagram + YouTube', icon: Activity },
     { label: 'Active render jobs', value: renders.rows.filter(v=>['queued','dispatched','running'].includes(v.status)).length, note: 'In the render queue', icon: Clapperboard },
   ];
-  return <><PageHeading eyebrow="YOUR WORKSPACE" title="Good to see you." detail={shortDate()} action={<button className="primary-button" onClick={()=>go('Generate')}><Plus size={16}/> New video</button>}/>
-    <div className="welcome-strip"><div className="welcome-icon"><Sparkles size={19}/></div><div><b>Your next story starts here.</b><p>Turn a viral situation, meme, celebrity moment, tech story or gaming topic into a short-form rant, then publish it to both platforms.</p></div><button onClick={()=>go('Generate')}>Create a video <ArrowUpRight size={15}/></button></div>
+  return <><PageHeading eyebrow="YOUR WORKSPACE" title="Good to see you." detail={shortDate()} action={<button className="primary-button" onClick={()=>go('Scripts')}><Plus size={16}/> Open script inbox</button>}/>
+    <div className="welcome-strip"><div className="welcome-icon"><Sparkles size={19}/></div><div><b>Your next story starts here.</b><p>Turn a viral situation, meme, celebrity moment, tech story or gaming topic into a short-form rant, then publish it to both platforms.</p></div><button onClick={()=>go('Scripts')}>Open script inbox <ArrowUpRight size={15}/></button></div>
     <div className="section-title"><div><h2>At a glance</h2><p>Live counts from your workspace</p></div><span className="live-label"><i/> LIVE DATA</span></div>
     <div className="stats-grid">{stats.map(({label,value,note,icon:Icon},i)=><div className="stat-card" key={label}><div className="stat-top"><span>{label}</span><div className="stat-icon"><Icon size={17}/></div></div><div className="stat-value">{scripts.loading||videos.loading?'—':value}</div><div className="stat-note">{note}</div></div>)}</div>
     <div className="dashboard-grid"><div className="panel recent-panel"><div className="panel-head"><div><h2>Recent videos</h2><p>Your latest production activity</p></div><button className="text-button" onClick={()=>go('Video Library')}>View library <ArrowUpRight size={14}/></button></div>{videos.loading?<div className="table-loading">Loading videos…</div>:videos.rows.length===0?<Empty title="Nothing rendered yet" detail="Your finished videos will show up here once the render pipeline is connected." action={<button className="secondary-button" onClick={()=>go('Generate')}>Start with a script</button>}/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody>{videos.rows.slice(0,5).map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.scripts?.title || v.title || 'Internet-culture rant video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td></tr>)}</tbody></table></div>}</div>
-      <div className="panel pipeline-panel"><div className="panel-head"><div><h2>Production pipeline</h2><p>From idea to upload</p></div><span className="pipeline-tag">5 / DAY</span></div><div className="pipeline-list">{[{n:'01',name:'Script generation',desc:'Groq researches the topic and writes the rant',icon:FileText},{n:'02',name:'Voiceover',desc:'Fish Audio creates narration',icon:AudioLines},{n:'03',name:'Video rendering',desc:'FFmpeg builds the Short / Reel',icon:Clapperboard},{n:'04',name:'Publishing',desc:'YouTube + Instagram',icon:Zap}].map(({n,name,desc,icon:Icon})=><div className="pipeline-step" key={n}><div className="pipeline-number">{n}</div><div className="pipeline-icon"><Icon size={16}/></div><div><b>{name}</b><small>{desc}</small></div><span className="pipeline-pending">Setup</span></div>)}</div><div className="pipeline-foot"><span><i/> Pipeline setup in progress</span><button onClick={()=>go('Settings')}>Configure <ArrowUpRight size={13}/></button></div></div></div>
+      <div className="panel pipeline-panel"><div className="panel-head"><div><h2>Production pipeline</h2><p>From idea to upload</p></div><span className="pipeline-tag">5 / DAY</span></div><div className="pipeline-list">{[{n:'01',name:'Script inbox',desc:'ChatGPT prepares drafts and saves them to Supabase',icon:FileText},{n:'02',name:'Voiceover',desc:'Fish Audio creates narration',icon:AudioLines},{n:'03',name:'Video rendering',desc:'FFmpeg builds the Short / Reel',icon:Clapperboard},{n:'04',name:'Publishing',desc:'YouTube + Instagram',icon:Zap}].map(({n,name,desc,icon:Icon})=><div className="pipeline-step" key={n}><div className="pipeline-number">{n}</div><div className="pipeline-icon"><Icon size={16}/></div><div><b>{name}</b><small>{desc}</small></div><span className="pipeline-pending">Setup</span></div>)}</div><div className="pipeline-foot"><span><i/> Pipeline setup in progress</span><button onClick={()=>go('Settings')}>Configure <ArrowUpRight size={13}/></button></div></div></div>
   </>;
-}
-function Generate({ user, notify, onRefresh }: { user: User; notify: (s:string)=>void; onRefresh:()=>void }) {
-  const [topic,setTopic]=useState('');
-  const [tone,setTone]=useState('Funny + relatable');
-  const [length,setLength]=useState('30–40 seconds');
-  const [busy,setBusy]=useState(false);
-  const [lastScript,setLastScript]=useState<Row|null>(null);
-  const [renderBusy,setRenderBusy]=useState(false);
-  async function createDraft(e:FormEvent) {
-    e.preventDefault();
-    if (!topic.trim()) return;
-    setBusy(true);
-    try {
-      const { data } = await supabase!.auth.getSession();
-      const response = await fetch(workerUrl+'/api/generate/script',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${data.session?.access_token || ''}`},body:JSON.stringify({topic,tone,length})});
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Script generation failed');
-      setLastScript(result.script); onRefresh(); notify('Script saved. Review it, then generate the voiceover.'); setTopic('');
-    } catch (err) { notify(err instanceof Error ? err.message : 'Could not generate script.'); }
-    finally { setBusy(false); }
-  }
-  async function createVoiceover() {
-    if (!lastScript?.id) return;
-    setRenderBusy(true);
-    try {
-      const { data } = await supabase!.auth.getSession();
-      const response = await fetch('/api/generate/voiceover', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (data.session?.access_token || '') }, body: JSON.stringify({ script_id: lastScript.id }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Voiceover generation failed');
-      onRefresh(); notify('Voiceover created. Render job dispatched.');
-    } catch (err) { notify(err instanceof Error ? err.message : 'Could not start rendering.'); }
-    finally { setRenderBusy(false); }
-  }
-  return <><PageHeading eyebrow="CREATE" title="Make something worth watching." detail="Give the story idea. RantLoop handles the production flow."/><div className="generate-layout"><form className="panel generate-form" onSubmit={createDraft}><div className="form-section-title"><div className="step-chip">01</div><div><b>What's the rant about?</b><p>Cover any internet moment, meme, public situation, creator story, tech news or gaming topic.</p></div></div><label className="field-label">VIDEO IDEA<textarea value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Example: The Jensen Huang situation and the memes people made about it…" rows={5} required/></label><div className="form-two"><label className="field-label">TONE<select value={tone} onChange={e=>setTone(e.target.value)}><option>Funny + relatable</option><option>Chaotic storytelling</option><option>Unfiltered rant</option><option>Dry humour</option></select></label><label className="field-label">VIDEO LENGTH<select value={length} onChange={e=>setLength(e.target.value)}><option>25–30 seconds</option><option>30–40 seconds</option><option>40–45 seconds</option></select></label></div><div className="generate-footer"><span><ShieldCheck size={14}/> Original scripts. No copied creator content.</span><button className="primary-button" disabled={busy || !topic.trim()}>{busy?'Generating…':'Generate script'}<Sparkles size={16}/></button></div></form><div className="generate-aside">{lastScript && <div className="panel script-preview-card"><div className="preview-top"><span>GENERATED SCRIPT</span><Status value={lastScript.status}/></div><h3>{lastScript.title}</h3><p className="script-preview-hook">{lastScript.hook}</p><p className="script-preview-text">{lastScript.narration}</p><button className="primary-button full" onClick={createVoiceover} disabled={renderBusy}>{renderBusy?'Creating voiceover…':'Generate voiceover + render'}<AudioLines size={16}/></button></div>}<div className="panel preview-card"><div className="preview-top"><span>OUTPUT PREVIEW</span><span className="preview-dot"/></div><div className="phone-preview"><div className="phone-screen"><div className="game-sky"><div className="game-platform p1"/><div className="game-platform p2"/><div className="game-player"/></div><div className="caption-preview">BRO, WHY DOES THIS<br/><em>ALWAYS HAPPEN?</em></div><div className="phone-controls"><i/><i/><i/></div></div></div><div className="preview-caption"><b>9:16 vertical format</b><span>Gameplay · Voiceover · Captions · Music</span></div></div><div className="note-card"><Zap size={16}/><div><b>One render. Two platforms.</b><p>The same finished MP4 is used for your Instagram Reel and YouTube Short.</p></div></div></div></div></>;
 }
 function VideoLibrary({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows('videos',user,refreshKey);
@@ -255,12 +219,35 @@ function VideoLibrary({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:n
   }
   return <><PageHeading eyebrow="LIBRARY" title="Your videos" detail="Every video you've created, rendered and queued for publishing."/><div className="panel"><div className="panel-head"><div><h2>All videos</h2><p>{rows.length} videos in your library</p></div><div className="panel-actions"><button className="secondary-button" onClick={()=>window.location.reload()}><RefreshCw size={14}/> Refresh</button></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title="Your library is empty" detail="Generated videos will appear here after the first successful render."/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th><th>FILE</th><th>ACTIONS</th></tr></thead><tbody>{rows.map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.title || 'Roblox rant video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td><td>{v.storage_key?<span className="file-ready"><Check size={13}/> Ready</span>:'—'}</td><td>{v.storage_key&&<div className="asset-actions"><button className="secondary-button" disabled={downloading===v.id} onClick={()=>download(v.id)}>{downloading===v.id?'Preparing…':'Download'}</button>{v.status==='rendered'&&<button className="secondary-button" disabled={publishing===v.id} onClick={()=>publish(v.id)}>{publishing===v.id?'Starting…':'Publish'}</button>}</div>}</td></tr>)}</tbody></table></div>}</div></>;
 }
-function Scripts({user,refreshKey,notify}:{user:User;refreshKey:number;notify:(s:string)=>void}) {
+function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows('scripts',user,refreshKey);
   const [query,setQuery]=useState('');
+  const [rendering,setRendering]=useState('');
   const filtered=useMemo(()=>rows.filter(r=>(r.title+' '+r.topic+' '+r.narration).toLowerCase().includes(query.toLowerCase())),[rows,query]);
-  async function archive(id:string) { const {error}=await supabase!.from('scripts').update({status:'archived'}).eq('id',id).eq('user_id',user.id); if(error)notify(error.message); else notify('Script archived.'); }
-  return <><PageHeading eyebrow="CONTENT" title="Script library" detail="Your story ideas and approved narrations, all in one place."/><div className="panel"><div className="panel-head"><div><h2>All scripts</h2><p>{rows.length} saved scripts</p></div><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search scripts…"/></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:filtered.length===0?<Empty title="No scripts found" detail={query?'Try another search term.':'Your generated scripts will appear here.'}/>:<div className="script-list">{filtered.map(s=><article className="script-row" key={s.id}><div className="script-file"><FileText size={18}/></div><div className="script-content"><b>{s.title || s.topic}</b><p>{s.hook || s.narration?.slice(0,160)}</p><div className="script-meta"><span>{dateLabel(s.created_at)}</span><Status value={s.status}/></div></div>{s.status!=='archived'&&<button className="icon-button" title="Archive script" onClick={()=>archive(s.id)}><Archive size={16}/></button>}</article>)}</div>}</div></>;
+  async function archive(id:string) {
+    const {error}=await supabase!.from('scripts').update({status:'archived'}).eq('id',id).eq('user_id',user.id);
+    if(error)notify(error.message); else {notify('Script archived.');onRefresh();}
+  }
+  async function renderScript(script:Row) {
+    if(!script.id||rendering)return;
+    setRendering(script.id);
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const response=await fetch(workerUrl+'/api/generate/voiceover',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({script_id:script.id})});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Could not start voiceover and render.');
+      await supabase!.from('scripts').update({status:'queued'}).eq('id',script.id).eq('user_id',user.id);
+      notify('Voiceover started. Your video is in the render queue.');
+      onRefresh();
+    } catch(err) {notify(err instanceof Error?err.message:'Could not start rendering.');}
+    finally {setRendering('');}
+  }
+  const ready=rows.filter(r=>r.status==='draft'||r.status==='approved').length;
+  return <><PageHeading eyebrow="CONTENT WORKSPACE" title="Script inbox" detail="Fresh drafts arrive here automatically from your daily ChatGPT research task. Review a script, then send it to production." action={<button className="primary-button" onClick={onRefresh}><RefreshCw size={15}/> Sync scripts</button>}/>
+    <div className="welcome-strip"><div className="welcome-icon"><FileText size={19}/></div><div><b>Your scripts are prepared for you.</b><p>ChatGPT researches current internet culture and saves original drafts straight into this library. RantLoop reads them from Supabase — no in-app Gemini or Groq generation.</p></div><span className="live-label"><i/> SUPABASE SYNC</span></div>
+    <div className="panel"><div className="panel-head"><div><h2>Saved drafts</h2><p>{rows.length} total · {ready} ready for production</p></div><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search scripts…"/></div></div>
+      {loading?<div className="table-loading">Syncing your scripts…</div>:error?<div className="inline-error">{error}</div>:filtered.length===0?<Empty title={query?'No matching scripts':'No scripts have arrived yet'} detail={query?'Try another search term.':'Your next scheduled script batch will appear here automatically. You can refresh this page after the task runs.'}/>:<div className="script-list">{filtered.map(s=><article className="script-row" key={s.id}><div className="script-file"><FileText size={18}/></div><div className="script-content"><b>{s.title || s.topic}</b><p>{s.hook || s.narration?.slice(0,160)}</p><div className="script-meta"><span>{s.topic}</span><span>{dateLabel(s.created_at)}</span><Status value={s.status}/></div><p className="script-preview-text">{s.narration}</p></div><div className="asset-actions">{(s.status==='draft'||s.status==='approved')&&<button className="primary-button" disabled={Boolean(rendering)} onClick={()=>renderScript(s)}>{rendering===s.id?'Starting…':'Voiceover + render'}<AudioLines size={15}/></button>}{s.status!=='archived'&&s.status!=='queued'&&<button className="icon-button" title="Archive script" onClick={()=>archive(s.id)}><Archive size={16}/></button>}</div></article>)}</div>}
+    </div></>;
 }
 function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'footage_assets'|'music_assets';refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows(kind,user,refreshKey);
@@ -302,7 +289,7 @@ function Publishing({user,refreshKey}:{user:User;refreshKey:number}) {
   return <><PageHeading eyebrow="DISTRIBUTION" title="Publishing history" detail="Track each platform independently. A failed upload never blocks the other one."/><div className="platform-cards"><div className="platform-card"><div className="platform-logo yt">▶</div><div><b>YouTube Shorts</b><span>{rows.filter(r=>r.platform==='youtube'&&r.status==='succeeded').length} published</span></div></div><div className="platform-card"><div className="platform-logo ig">◎</div><div><b>Instagram Reels</b><span>{rows.filter(r=>r.platform==='instagram'&&r.status==='succeeded').length} published</span></div></div></div><div className="panel"><div className="panel-head"><div><h2>All publishing jobs</h2><p>{rows.length} platform uploads recorded</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title="No uploads yet" detail="Once publishing is connected, each YouTube and Instagram upload will be tracked here."/>:<div className="table-wrap"><table><thead><tr><th>PLATFORM</th><th>STATUS</th><th>CREATED</th><th>POST LINK</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><b className="platform-name">{r.platform==='youtube'?'▶ YouTube Shorts':'◎ Instagram Reels'}</b></td><td><Status value={r.status}/></td><td className="muted-cell">{dateLabel(r.created_at)}</td><td>{r.external_url?<a className="table-link" href={r.external_url} target="_blank" rel="noreferrer">View post <ArrowUpRight size={13}/></a>:'—'}</td></tr>)}</tbody></table></div>}</div></>;
 }
 function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
-  const [values,setValues]=useState({groq:'',fish_audio:'',fish_audio_voice:'',youtube:'',instagram:''});
+  const [values,setValues]=useState({fish_audio:'',fish_audio_voice:'',youtube:'',instagram:''});
   const [statuses,setStatuses]=useState<Row[]>([]);
   const [saving,setSaving]=useState('');
   const [loading,setLoading]=useState(true);
@@ -319,7 +306,7 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
     });
     return ()=>{live=false;};
   },[user.id]);
-  async function save(provider:'groq'|'fish_audio'|'fish_audio_voice'|'youtube'|'instagram') {
+  async function save(provider:'fish_audio'|'fish_audio_voice'|'youtube'|'instagram') {
     const secret=values[provider].trim();
     if(!secret){notify('Enter the credential first.');return;}
     setSaving(provider);
@@ -335,7 +322,6 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
     finally {setSaving('');}
   }
   const fields=[
-    {key:'groq' as const,label:'Groq API key',detail:'Used for live web research, memes, public reactions and general internet-culture script writing. API account and key managed by your parent/guardian.',placeholder:'Paste Groq API key'},
     {key:'fish_audio' as const,label:'Fish Audio API key',detail:'Used to generate narration',placeholder:'Paste Fish Audio API key'},
     {key:'fish_audio_voice' as const,label:'Fish Audio voice / model ID',detail:'The voice model ID to use for narration',placeholder:'Paste your Fish Audio voice ID'},
     {key:'youtube' as const,label:'YouTube publishing connection',detail:'JSON with OAuth client_id, client_secret, refresh_token and optional privacy_status',placeholder:'{"client_id":"…","client_secret":"…","refresh_token":"…","privacy_status":"private"}',multiline:true},
@@ -359,9 +345,8 @@ function SettingsPage({user,notify}:{user:User;notify:(s:string)=>void}) {
   }
   const update=(key:string,value:any)=>setSettings(s=>s?{...s,[key]:value}:s);
   if(loading||!settings)return <div className="table-loading">Loading settings…</div>;
-  return <><PageHeading eyebrow="PREFERENCES" title="Settings" detail="Control your production schedule, audio mix and connected services." action={<button className="primary-button" onClick={save} disabled={saving}>{saving?'Saving…':'Save changes'}<Check size={15}/></button>}/><div className="settings-layout"><div className="settings-main">
-    <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><Gauge size={18}/></div><div><h2>Automation</h2><p>Set your daily production target and enable scheduled runs.</p></div></div><div className="setting-row"><div><b>Enable automatic production</b><span>When enabled, scheduled slots can create videos automatically.</span></div><button className={cn('toggle',settings.enabled&&'toggle-on')} onClick={()=>update('enabled',!settings.enabled)} aria-label="Toggle automation"><i/></button></div><div className="setting-row"><div><b>Automatically publish scheduled videos</b><span>After a scheduled render finishes, send it to connected YouTube and Instagram accounts. YouTube privacy follows your saved connection settings.</span></div><button className={cn('toggle',settings.auto_publish&&'toggle-on')} onClick={()=>update('auto_publish',!settings.auto_publish)} aria-label="Toggle automatic publishing"><i/></button></div><div className="setting-row"><div><b>Daily video target</b><span>Maximum number of new videos each day.</span></div><select className="compact-select" value={settings.daily_target} onChange={e=>update('daily_target',Number(e.target.value))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n} videos</option>)}</select></div><div className="setting-row"><div><b>Scheduled times</b><span>Times use your workspace timezone (Asia/Kolkata).</span></div><div className="time-slots">{(settings.schedule_times||[]).map((time:string,i:number)=><input key={i} type="time" value={time} onChange={e=>update('schedule_times',settings.schedule_times.map((t:string,j:number)=>j===i?e.target.value:t))}/>)}</div></div></section>
+  return <><PageHeading eyebrow="PREFERENCES" title="Settings" detail="Manage narration, audio mix and publishing connections." action={<button className="primary-button" onClick={save} disabled={saving}>{saving?'Saving…':'Save changes'}<Check size={15}/></button>}/><div className="settings-layout"><div className="settings-main">
     <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><AudioLines size={18}/></div><div><h2>Audio mix</h2><p>Keep narration clear while background music stays subtle.</p></div></div><div className="range-row"><div><b>Voiceover volume</b><span>{settings.voice_volume_db} dB</span></div><input type="range" min="-6" max="6" step="1" value={settings.voice_volume_db} onChange={e=>update('voice_volume_db',Number(e.target.value))}/></div><div className="range-row"><div><b>Background music volume</b><span>{settings.music_volume_db} dB</span></div><input type="range" min="-30" max="-8" step="1" value={settings.music_volume_db} onChange={e=>update('music_volume_db',Number(e.target.value))}/></div></section>
-    <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><Sparkles size={18}/></div><div><h2>AI provider credentials</h2><p>Saved encrypted on the server. Values are never sent back to the browser.</p></div></div><CredentialFields user={user} notify={notify}/><div className="service-footnote"><ShieldCheck size={14}/> All provider credentials are encrypted with AES-256-GCM before database storage. YouTube uses OAuth refresh-token JSON; Instagram requires a professional account token. Both are encrypted server-side.</div></section>
-    </div><aside className="settings-aside"><div className="panel settings-tip"><div className="tip-icon"><ShieldCheck size={19}/></div><b>Your keys stay private.</b><p>Provider secrets are never meant to be stored in browser storage or sent directly to the database from the frontend.</p></div><div className="panel settings-tip"><div className="tip-icon"><Clock3 size={19}/></div><b>Automation is off by default.</b><p>The Worker checks your Asia/Kolkata schedule every five minutes. It creates and renders videos only; publishing remains manual.</p></div></aside></div></>;
+    <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><Sparkles size={18}/></div><div><h2>Connected services</h2><p>Fish Audio handles narration. YouTube and Instagram are used only when you choose to publish.</p></div></div><CredentialFields user={user} notify={notify}/><div className="service-footnote"><ShieldCheck size={14}/> Credentials are encrypted with AES-256-GCM before database storage and are never exposed back to the browser.</div></section>
+    </div><aside className="settings-aside"><div className="panel settings-tip"><div className="tip-icon"><ShieldCheck size={19}/></div><b>Your keys stay private.</b><p>Provider secrets are never meant to be stored in browser storage or sent directly to the database from the frontend.</p></div><div className="panel settings-tip"><div className="tip-icon"><Clock3 size={19}/></div><b>Daily script delivery.</b><p>New drafts are written by your scheduled ChatGPT task and saved to the Script Inbox. Refresh to sync a batch that arrived while the app was open.</p></div></aside></div></>;
 }
