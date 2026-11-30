@@ -3,7 +3,8 @@
   "name": "rantloop",
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-11-30",
-  "keep_vars": true,\n  "triggers": { "crons": ["*/5 * * * *"] },
+  "keep_vars": true,
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": {
     "enabled": true
   },
