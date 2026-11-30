@@ -2,51 +2,39 @@
 
 Last updated: 2026-11-30
 
-## Completed
+## Implemented
 
-- Connected repository: rantloopstudio/rantloop.
-- Supabase project: RobloxRant (aqiowelglbjdowznszdf), region ap-southeast-1.
-- Initial schema migration is applied; 12 tables exist with RLS enabled.
-- Responsive React/Vite dashboard with Supabase email/password authentication.
-- Database-backed views for scripts, videos, footage, music, render jobs and publishing history.
-- Editable automation settings (daily target, five schedule slots, audio levels).
-- Root-level Cloudflare Workers deployment configuration now combines the Worker API entry point with the Vite static asset output.
-- Frontend defaults to same-origin /api/* calls, so it does not need a separate Worker URL.
+- React/Vite dashboard with Supabase email/password authentication.
+- Supabase schema and RLS for 12 workspace tables, plus an applied `auto_publish` opt-in setting migration.
+- Authenticated Worker APIs for Gemini structured script generation, encrypted provider credentials, Fish Audio timestamped voiceovers, asset upload/manage, video download, rendering dispatch, callbacks and publishing.
+- AES-256-GCM encryption for provider credentials; the credential table has no client policies.
+- Cloudflare Worker cron every five minutes, using Asia/Kolkata schedule times, to create up to five scheduled script/voiceover/render jobs per day when enabled.
+- Optional auto-publishing for scheduled renders, disabled by default. Manual publish action is available for rendered videos.
+- Independent YouTube Shorts and Instagram Reels jobs; Instagram container processing is polled by the cron.
+- GitHub Actions render workflow: FFmpeg produces a 1080×1920 MP4 with gameplay, narration, optional music and timestamped captions, then uploads to R2.
+- Dashboard asset management, audio mix settings, script preview, video download and publishing history.
+- GitHub Actions checks for web build, Worker TypeScript, Python syntax, and Wrangler bundling.
 
-## Cloudflare Workers deployment settings required
+## Still required from the account owner
 
-- Root directory: repository root (/ or blank).
-- Build command: npm run build.
-- Deploy command: npm run deploy.
-- Build variables: VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.
-- Runtime Worker variables/secrets: configure server-side Supabase and GitHub credentials in Worker Settings → Variables and Secrets.
-- Confirm the deployment reports a Worker script as well as static assets. It must not be static-assets-only.
+- Create the private R2 bucket `rantloop-media`.
+- Add the `MEDIA` R2 binding in `wrangler.jsonc` after the bucket exists, then deploy.
+- Add the R2 S3 API credentials as Worker runtime secrets and GitHub Actions secrets.
+- Confirm the existing Worker runtime variables/secrets are configured, including the Supabase secret key, encryption key, GitHub Actions token and callback secret.
+- Add valid Gemini and Fish Audio credentials in Settings.
+- Upload at least one enabled Roblox gameplay clip. Music is optional.
+- Add YouTube OAuth refresh-token JSON and Instagram professional-account Page-token JSON if publishing is desired.
+- Run a real Gemini → Fish Audio → FFmpeg → R2 test and a live publish test on each connected platform.
 
-## Implemented in the current development pass
+## Not yet verified
 
-- Authenticated Worker endpoints for encrypted provider credentials and Gemini script generation.
-- Fish Audio timestamped TTS integration, writing MP3 audio and word-alignment JSON to the optional MEDIA R2 binding.
-- Render job creation and GitHub Actions workflow dispatch with a shared-secret callback.
-- FFmpeg workflow for 9:16 gameplay video, narration, optional low-volume music, word-timed captions, and MP4 upload to R2.
-- Dashboard provider credential inputs, asset upload/manage actions, video downloads, and script → voiceover/render flow.
-- YouTube Shorts and Instagram Reels publishing endpoints with independent job records; Instagram container processing is polled by the cron trigger.
-- Five-minute Asia/Kolkata scheduler for up to five daily script/voiceover/render jobs when automation is enabled.
-- Worker TypeScript validation workflow.
-
-## Still required before end-to-end use
-
-- Create the private R2 bucket `rantloop-media`, add the Wrangler `MEDIA` binding, and configure scoped R2 S3 credentials in the Worker and GitHub Actions.
-- Add the documented Worker runtime variables/secrets and GitHub Actions secrets.
-- Upload at least one Roblox gameplay clip to R2 and create its `footage_assets` row. Dashboard asset upload is not connected yet; music is optional.
-- Worker TypeScript check and web production build both pass in GitHub Actions.
-- Cloudflare deployment and one real script → Fish Audio → FFmpeg test are still unverified.
-- Add and verify the user's own YouTube OAuth refresh-token JSON and Instagram Page access-token JSON.
-- Run a real end-to-end render and one manual publish to each platform; no live external API publish has been tested yet.
-- The scheduler generates/renders; automatic publishing is intentionally not enabled.
+- Cloudflare production deployment after the latest code changes.
+- Real R2 upload/download, render callback and final MP4.
+- Live YouTube or Instagram publishing against the account owner's credentials.
 
 ## Important
 
-- One rendered MP4 is intended to be reused for YouTube Shorts and Instagram Reels.
-- Publishing and scheduled automation remain off until the backend is implemented, configured and explicitly enabled.
-- Supabase secret key and provider credentials must never be added to the frontend.
-- No deployment or end-to-end success is claimed until verified from Cloudflare build logs and runtime checks.
+- R2 binding is intentionally omitted from Wrangler until the bucket exists, to avoid breaking deployments before setup.
+- YouTube privacy defaults to private; set it to public explicitly in the saved YouTube JSON only when intended.
+- Auto-publish is off by default and applies only to scheduled videos.
+- No external service success is claimed until an end-to-end run confirms it.
