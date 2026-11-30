@@ -156,8 +156,7 @@ function useRows(table: string, user: User, refreshKey: number, order = 'created
     let live = true;
     setLoading(true);
     supabase!.from(table).select('*').eq('user_id', user.id).order(order, { ascending: false }).limit(100)
-      .then(({ data, error: err }) => { if (!live) return; setRows(data || []); setError(err?.message || ''); setLoading(false); })
-      .catch((err: unknown) => { if (!live) return; setError(err instanceof Error ? err.message : 'Could not load workspace data.'); setLoading(false); });
+      .then(({ data, error: err }) => { if (!live) return; setRows(data || []); setError(err?.message || ''); setLoading(false); }, (err: unknown) => { if (!live) return; setError(err instanceof Error ? err.message : 'Could not load workspace data.'); setLoading(false); });
     return () => { live = false; };
   }, [table, user.id, refreshKey, order]);
   return { rows, loading, error };
