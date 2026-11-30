@@ -160,7 +160,7 @@ async function r2PresignedGet(env: Env, key: string): Promise<string> {
     region: 'auto',
   });
   const encodedKey = key.split('/').map((part) => encodeURIComponent(part)).join('/');
-  const url = new URL('https://' + bucket + '.' + account + '.r2.cloudflarestorage.com/' + encodedKey);
+  const url = new URL('https://' + account + '.r2.cloudflarestorage.com/' + bucket + '/' + encodedKey);
   url.searchParams.set('X-Amz-Expires', '3600');
   const signed = await signer.sign(new Request(url, { method: 'GET' }), { aws: { signQuery: true } });
   return signed.url;
