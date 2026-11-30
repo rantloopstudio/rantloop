@@ -223,13 +223,13 @@ async function publishYoutube(env: Env, userId: string, video: any, script: any)
   const token = await youtubeAccessToken(config);
   const object = await b2Fetch(env, video.storage_key, 'GET');
   if (!object.ok || !object.body) throw new Error('The rendered MP4 is missing from Backblaze B2.');
-  const title = String(script.title || 'Roblox storytime').slice(0, 100);
+  const title = String(script.title || 'Internet-culture rant').slice(0, 100);
   const metadata = {
     snippet: {
       title,
-      description: String(config.description_prefix || 'Roblox storytime and relatable gaming moments.') + '\n\n#roblox #shorts',
+      description: String(config.description_prefix || 'Internet-culture rants, memes and commentary.') + '\n\n#roblox #shorts',
       categoryId: '20',
-      tags: ['Roblox', 'Shorts', 'Gaming', 'Storytime'],
+      tags: ['Internet Culture', 'Memes', 'Commentary', 'Shorts'],
     },
     status: {
       privacyStatus: ['public', 'unlisted', 'private'].includes(config.privacy_status) ? config.privacy_status : 'private',
@@ -266,7 +266,7 @@ async function createInstagramContainer(env: Env, userId: string, video: any, sc
   const videoUrl = await b2PresignedGet(env, video.storage_key);
   const form = new URLSearchParams({
     media_type: 'REELS', video_url: videoUrl,
-    caption: String(script.title || 'Roblox storytime') + ' #roblox #gaming #reels',
+    caption: String(script.title || 'Internet-culture rant') + ' #internetculture #memes #reels',
     share_to_feed: 'true',
     access_token: config.page_access_token,
   });
@@ -783,7 +783,7 @@ export default {
           const input: any = await request.json();
           const provider = String(input.provider || '');
           const secret = String(input.secret || '').trim();
-          if (!['groq', 'gemini', 'fish_audio', 'fish_audio_voice', 'youtube', 'instagram'].includes(provider)) return json({ error: 'Unsupported credential type.' }, 400);
+          if (!['groq', 'fish_audio', 'fish_audio_voice', 'youtube', 'instagram'].includes(provider)) return json({ error: 'Unsupported credential type.' }, 400);
           if (secret.length < 6 || secret.length > 4096) return json({ error: 'Enter a valid credential value.' }, 400);
           await saveCredential(env, user.id, provider, secret);
           return json({ ok: true, provider, masked_hint: maskSecret(secret) });
