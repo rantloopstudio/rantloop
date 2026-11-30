@@ -605,7 +605,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
       headers: {
         Authorization: 'Bearer ' + required(env.GITHUB_TOKEN, 'GITHUB_TOKEN'),
         Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2026-03-10',
+        'X-GitHub-Api-Version': '2022-11-28',
         'Content-Type': 'application/json',
         'User-Agent': 'RantLoop',
       },
@@ -645,7 +645,8 @@ export default {
     try {
       if (request.method === 'GET' && url.pathname === '/api/health') {
         const names = ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_SECRET_KEY', 'CREDENTIAL_ENCRYPTION_KEY',
-          'GITHUB_TOKEN', 'GITHUB_OWNER', 'GITHUB_REPO', 'RENDER_CALLBACK_SECRET'];
+          'GITHUB_TOKEN', 'GITHUB_OWNER', 'GITHUB_REPO', 'RENDER_CALLBACK_SECRET',
+          'R2_ACCOUNT_ID', 'R2_BUCKET_NAME', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'];
         return json({ ok: true, service: 'rantloop-worker', time: new Date().toISOString(),
           config: Object.fromEntries(names.map((name) => [name, Boolean((env as any)[name])])), r2_bound: Boolean(env.MEDIA) });
       }
@@ -730,7 +731,7 @@ export default {
       return json({ error: 'not_found' }, 404);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unexpected server error.';
-      const status = /sign in|session is invalid/i.test(message) ? 401 : /not connected yet|Connect .* in Settings/i.test(message) ? 409 : 500;
+      const status = /sign in|session is invalid/i.test(message) ? 401 : /not connected yet|R2 storage is not connected|Connect .* in Settings/i.test(message) ? 409 : 500;
       return json({ error: message }, status);
     }
   },
