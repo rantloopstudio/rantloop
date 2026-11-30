@@ -86,7 +86,7 @@ async function b2ObjectExists(env: Env, key: string): Promise<boolean> {
 
 async function db(env: Env, path: string, init: RequestInit = {}): Promise<any> {
   const key = required(env.SUPABASE_SECRET_KEY, 'SUPABASE_SECRET_KEY');
-  const response = await fetch(env.SUPABASE_URL.replace(/\/$/, '') + '/rest/v1/' + path, {
+  const response = await fetch(required(env.SUPABASE_URL, 'SUPABASE_URL').replace(/\/$/, '') + '/rest/v1/' + path, {
     ...init,
     headers: {
       apikey: key,
@@ -103,7 +103,7 @@ async function authenticate(request: Request, env: Env): Promise<User> {
   const auth = request.headers.get('Authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!token) throw new Error('Sign in is required.');
-  const response = await fetch(env.SUPABASE_URL.replace(/\/$/, '') + '/auth/v1/user', {
+  const response = await fetch(required(env.SUPABASE_URL, 'SUPABASE_URL').replace(/\/$/, '') + '/auth/v1/user', {
     headers: { apikey: required(env.SUPABASE_PUBLISHABLE_KEY, 'SUPABASE_PUBLISHABLE_KEY'), Authorization: 'Bearer ' + token },
   });
   if (!response.ok) throw new Error('Your session is invalid or expired. Please sign in again.');
