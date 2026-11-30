@@ -36,7 +36,8 @@ Last updated: 2026-11-30
 - Create the private R2 bucket `rantloop-media` and attach the Worker R2 binding named `MEDIA`.
 - Add the documented Worker runtime variables/secrets and GitHub Actions secrets.
 - Upload at least one Roblox gameplay clip to R2 and create its `footage_assets` row. Dashboard asset upload is not connected yet; music is optional.
-- Verify Worker TypeScript and web build checks, then run one real script → Fish Audio → FFmpeg test.
+- Worker TypeScript check and web production build both pass in GitHub Actions.
+- Cloudflare deployment and one real script → Fish Audio → FFmpeg test are still unverified.
 - YouTube and Instagram publishing OAuth/API flows remain unimplemented and disabled.
 - Cron scheduler and retry/reconciliation logic remain unimplemented.
 
