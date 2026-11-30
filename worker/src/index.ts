@@ -436,7 +436,6 @@ async function researchTopic(apiKey: string, topic: string): Promise<string> {
     ],
     tools: [{ type: 'browser_search' }],
     tool_choice: 'required',
-    citation_options: 'enabled',
     reasoning_effort: 'medium',
     max_completion_tokens: 2600,
   }, 'Topic research');
