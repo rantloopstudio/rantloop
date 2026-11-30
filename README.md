@@ -114,7 +114,7 @@ The renderer uses the workspace voice/music volume settings. Video binaries are 
 
 ## Scheduled production
 
-The Worker cron runs every five minutes. When **Enable automatic production** is switched on in Settings, RantLoop checks the configured schedule in `Asia/Kolkata`, up to the daily target (maximum five). Each due slot is unique per user/date/index. The scheduler creates a fresh Roblox topic, generates a script and starts voiceover/rendering. It does not automatically publish; posting remains a separate explicit action.
+The Worker cron runs every five minutes. When **Enable automatic production** is switched on in Settings, RantLoop checks the configured schedule in `Asia/Kolkata`, up to the daily target (maximum five). Each due slot is unique per user/date/index. The scheduler creates a fresh Roblox topic, generates a script and starts voiceover/rendering. A separate **Automatically publish scheduled videos** setting is off by default; when explicitly enabled, a successful scheduled render is sent to the connected YouTube and Instagram accounts. Manual publishing remains available for any rendered video.
 
 ## Social publishing
 
