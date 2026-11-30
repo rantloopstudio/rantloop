@@ -115,14 +115,34 @@ function AuthScreen({ onNotice }: { onNotice: (s: string) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [feedbackError, setFeedbackError] = useState(false);
   async function submit(e: FormEvent) {
-    e.preventDefault(); if (!supabase) return; setBusy(true);
-    const result = mode === 'signin' ? await supabase.auth.signInWithPassword({ email, password }) : await supabase.auth.signUp({ email, password });
-    setBusy(false);
-    if (result.error) onNotice(result.error.message);
-    else if (mode === 'signup' && !result.data.session) onNotice('Check your email to confirm your account.');
+    e.preventDefault();
+    if (!supabase) return;
+    setBusy(true);
+    setFeedback('');
+    setFeedbackError(false);
+    try {
+      const result = mode === 'signin'
+        ? await supabase.auth.signInWithPassword({ email, password })
+        : await supabase.auth.signUp({ email, password });
+      if (result.error) {
+        setFeedback(result.error.message);
+        setFeedbackError(true);
+      } else if (mode === 'signup' && !result.data.session) {
+        setFeedback('Account created. Check your inbox (and spam folder) for the confirmation email, then sign in.');
+      } else if (mode === 'signup') {
+        setFeedback('Account created successfully.');
+      }
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Something went wrong. Please try again.');
+      setFeedbackError(true);
+    } finally {
+      setBusy(false);
+    }
   }
-  return <div className="auth-wrap"><div className="auth-card"><div className="brand"><div className="brand-mark"><Zap size={18} fill="currentColor"/></div><span>rantloop</span></div><div className="auth-kicker">YOUR CONTENT WORKFLOW</div><h1>{mode === 'signin' ? 'Welcome back.' : 'Create your workspace.'}</h1><p>One place to create, render and publish your Roblox stories.</p><form onSubmit={submit} className="auth-form"><label>Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" required/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} required/></label><button className="primary-button full" disabled={busy}>{busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}<ArrowUpRight size={16}/></button></form><div className="auth-switch">{mode === 'signin' ? 'New to RantLoop?' : 'Already have an account?'} <button onClick={()=>setMode(mode === 'signin' ? 'signup' : 'signin')}>{mode === 'signin' ? 'Create an account' : 'Sign in'}</button></div><div className="secure-note"><ShieldCheck size={14}/> Your workspace is private and protected by Supabase Auth.</div></div></div>;
+  return <div className="auth-wrap"><div className="auth-card"><div className="brand"><div className="brand-mark"><Zap size={18} fill="currentColor"/></div><span>rantloop</span></div><div className="auth-kicker">YOUR CONTENT WORKFLOW</div><h1>{mode === 'signin' ? 'Welcome back.' : 'Create your workspace.'}</h1><p>One place to create, render and publish your Roblox stories.</p><form onSubmit={submit} className="auth-form"><label>Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" required/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} required/></label><button className="primary-button full" disabled={busy}>{busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}<ArrowUpRight size={16}/></button></form>{feedback && <div className={feedbackError ? 'auth-feedback auth-feedback-error' : 'auth-feedback'} role="status">{feedback}</div>}<div className="auth-switch">{mode === 'signin' ? 'New to RantLoop?' : 'Already have an account?'} <button onClick={()=>setMode(mode === 'signin' ? 'signup' : 'signin')}>{mode === 'signin' ? 'Create an account' : 'Sign in'}</button></div><div className="secure-note"><ShieldCheck size={14}/> Your workspace is private and protected by Supabase Auth.</div></div></div>;
 }
 
 function PageHeading({ eyebrow, title, detail, action }: { eyebrow: string; title: string; detail: string; action?: React.ReactNode }) {
