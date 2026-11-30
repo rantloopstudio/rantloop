@@ -36,7 +36,7 @@ function required(value: string | undefined, name: string): string {
 }
 
 async function b2ObjectUrl(env: Env, key: string): Promise<URL> {
-  const endpoint = required(env.B2_ENDPOINT, 'B2_ENDPOINT').replace(/\\/+$/, '');
+  const endpoint = required(env.B2_ENDPOINT, 'B2_ENDPOINT').replace(/\/+$/, '');
   const bucket = required(env.B2_BUCKET_NAME, 'B2_BUCKET_NAME');
   const parsed = new URL(endpoint);
   if (parsed.protocol !== 'https:') throw new Error('B2_ENDPOINT must use HTTPS.');
@@ -143,7 +143,7 @@ async function uploadAsset(request: Request, env: Env, user: User, url: URL): Pr
   if (lengthHeader && Number(lengthHeader) > maxBytes) return json({ error: 'Upload must be under 40 MB.' }, 413);
   if (!request.body) return json({ error: 'Upload body is empty.' }, 400);
   const originalName = (url.searchParams.get('name') || 'upload').slice(0, 180);
-  const safeName = originalName.normalize('NFKC').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\\.+/, '').slice(-100) || 'upload';
+  const safeName = originalName.normalize('NFKC').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '').slice(-100) || 'upload';
   const key = 'assets/' + user.id + '/' + kind + '/' + crypto.randomUUID() + '-' + safeName;
   let uploadedBytes = 0;
   const limitedBody = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -511,7 +511,7 @@ async function cleanupExpiredMedia(env: Env): Promise<void> {
     const key = String(voiceover.storage_key || '');
     if (!key.startsWith('voiceovers/' + voiceover.user_id + '/') || !key.endsWith('.mp3')) continue;
     await b2Delete(env, key);
-    await b2Delete(env, key.replace(/\\.mp3$/, '.captions.json'));
+    await b2Delete(env, key.replace(/\.mp3$/, '.captions.json'));
     await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id), {
       method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ storage_key: null }),
     });
