@@ -197,7 +197,7 @@ async function publishYoutube(env: Env, userId: string, video: any, script: any)
     },
     status: {
       privacyStatus: ['public', 'unlisted', 'private'].includes(config.privacy_status) ? config.privacy_status : 'private',
-      selfDeclaredMadeForKids: false,
+      selfDeclaredMadeForKids: config.made_for_kids === true,
     },
   };
   const init = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
@@ -551,17 +551,31 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const events = buffer.split('\n\n');
+      const events = buffer.split(/\r?\n\r?\n/);
       buffer = events.pop() || '';
       for (const eventText of events) {
-        const line = eventText.split('\n').find((part) => part.startsWith('data: '));
+        const line = eventText.split(/\r?\n/).find((part) => part.startsWith('data:'));
         if (!line) continue;
-        const event = JSON.parse(line.slice(6));
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        const event = JSON.parse(payload);
         if (event.audio_base64) audioParts.push(decodeBase64(event.audio_base64));
         if (event.alignment) alignments.set(event.chunk_seq, {
           offset: event.chunk_audio_offset_sec || 0,
           segments: event.alignment.segments || [],
         });
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const line = buffer.split(/\r?\n/).find((part) => part.startsWith('data:'));
+      if (line) {
+        const payload = line.slice(5).trim();
+        if (payload && payload !== '[DONE]') {
+          const event = JSON.parse(payload);
+          if (event.audio_base64) audioParts.push(decodeBase64(event.audio_base64));
+          if (event.alignment) alignments.set(event.chunk_seq, { offset: event.chunk_audio_offset_sec || 0, segments: event.alignment.segments || [] });
+        }
       }
     }
     const audioLength = audioParts.reduce((sum, part) => sum + part.length, 0);
