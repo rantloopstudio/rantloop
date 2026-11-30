@@ -449,7 +449,7 @@ async function researchTopic(apiKey: string, topic: string): Promise<string> {
 
 async function groqJson(apiKey: string, system: string, prompt: string, schemaName: string, schema: any): Promise<any> {
   const result = await groqRequest(apiKey, {
-    model: 'openai/gpt-oss-120b',
+    model: 'openai/gpt-oss-20b',
     messages: [
       { role: 'system', content: system + '\nReturn only the requested structured data. Do not include markdown fences.' },
       { role: 'user', content: prompt },
