@@ -59,7 +59,7 @@ The migration `20261130150017_switch_storage_to_backblaze_b2.sql` renames the ol
 ## Backblaze B2 setup
 
 1. Create a private bucket named `rantloop-media`.
-2. Create a standard application key restricted to that bucket, with read/write file access. Include `listAllBucketNames` if the console offers it for S3-compatible clients.
+2. Create a standard application key restricted to that bucket. It needs `listFiles`, `readFiles`, `writeFiles`, and `deleteFiles`; include `listAllBucketNames` if the console offers it for S3-compatible clients. Do not grant bucket-administration permissions.
 3. Copy the bucket's S3 endpoint and region from its details.
 4. Add the five B2 values above to Cloudflare Worker variables/secrets. The endpoint, region and bucket name are ordinary variables; the key ID and application key must be secrets.
 5. Add the same five values as GitHub repository Actions secrets.
