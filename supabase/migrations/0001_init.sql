@@ -73,7 +73,7 @@ create trigger scripts_updated before update on public.scripts
 create table public.footage_assets (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
-  storage_key text not null,
+  r2_key text not null,
   original_name text,
   duration_ms int check (duration_ms > 0),
   width int check (width > 0),
@@ -82,7 +82,7 @@ create table public.footage_assets (
   use_count int not null default 0,
   last_used_at timestamptz,
   created_at timestamptz not null default now(),
-  unique (user_id, storage_key)
+  unique (user_id, r2_key)
 );
 create index footage_assets_pick_idx on public.footage_assets (user_id, enabled, last_used_at nulls first);
 
@@ -90,14 +90,14 @@ create index footage_assets_pick_idx on public.footage_assets (user_id, enabled,
 create table public.music_assets (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
-  storage_key text not null,
+  r2_key text not null,
   original_name text,
   duration_ms int check (duration_ms > 0),
   enabled boolean not null default true,
   use_count int not null default 0,
   last_used_at timestamptz,
   created_at timestamptz not null default now(),
-  unique (user_id, storage_key)
+  unique (user_id, r2_key)
 );
 create index music_assets_pick_idx on public.music_assets (user_id, enabled, last_used_at nulls first);
 
@@ -108,7 +108,7 @@ create table public.voiceovers (
   script_id uuid not null references public.scripts(id) on delete cascade,
   provider text not null default 'fish_audio' check (provider in ('fish_audio')),
   provider_voice_id text,
-  storage_key text,
+  r2_key text,
   duration_ms int,
   character_count int,
   status text not null default 'pending' check (status in ('pending','running','succeeded','failed')),
@@ -129,8 +129,8 @@ create table public.videos (
   voiceover_id uuid not null unique references public.voiceovers(id) on delete cascade,
   footage_asset_id uuid references public.footage_assets(id) on delete set null,
   music_asset_id uuid references public.music_assets(id) on delete set null,
-  storage_key text,
-  status text not null default 'draft' check (status in ('draft','queued','rendering','rendered','failed','expired')),
+  r2_key text,
+  status text not null default 'draft' check (status in ('draft','queued','rendering','rendered','failed')),
   error text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
