@@ -297,7 +297,7 @@ export default {
         }
         const input: any = await request.json();
         if (!/^[0-9a-f-]{36}$/i.test(String(input.job_id || ''))) return json({ error: 'Invalid job_id.' }, 400);
-        const jobs = await db(env, 'render_jobs?select=id,video_id,user_id&Id=eq.' + encodeURIComponent(input.job_id));
+        const jobs = await db(env, 'render_jobs?select=id,video_id,user_id&id=eq.' + encodeURIComponent(input.job_id));
         const job = jobs?.[0];
         if (!job) return json({ error: 'Render job not found.' }, 404);
         const succeeded = input.status === 'succeeded' && typeof input.r2_key === 'string';
