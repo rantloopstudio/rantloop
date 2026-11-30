@@ -421,29 +421,28 @@ async function groqRequest(apiKey: string, payload: any, label: string): Promise
 }
 
 async function researchTopic(apiKey: string, topic: string): Promise<string> {
+  // Compound Mini uses Groq's dedicated web-search system, avoiding the slower
+  // interactive browser-search agent that can exceed the Worker request window.
   const result = await groqRequest(apiKey, {
-    model: 'openai/gpt-oss-120b',
+    model: 'groq/compound-mini',
     messages: [
       {
         role: 'system',
-        content: 'You are the research desk for a short-form internet-culture commentary channel. Use browser search to investigate the exact topic. Prefer recent, reputable reporting and primary posts where available. Look for the actual sequence of events, relevant memes, jokes, viral posts, public reactions, and why people are discussing it. Distinguish verified facts from speculation, jokes, opinions, and unverified claims. Never invent quotes, posts, statistics, or sources. If the topic is ambiguous, explain the likely interpretations rather than choosing an unsupported one. Return a concise research brief with dates and source citations/URLs where available.',
+        content: 'You research topics for a short-form internet-culture commentary channel. Use current web search. Find the actual sequence of events, relevant memes and recurring jokes, public reactions, and why people are discussing it. Prefer recent reputable reporting and primary posts. Separate verified facts from speculation, jokes, and opinions. Never invent quotes, posts, statistics, or sources. Return a concise brief with dates and source URLs where available.',
       },
       {
         role: 'user',
         content: 'Research this short-form rant topic: ' + topic +
-          '\nFind the situation itself, the memes and recurring jokes around it, what people are reacting to, and useful context. Prioritize recent material when the topic is current.',
+          '\nGive the key context, what people are reacting to, relevant memes or jokes, and a few useful source URLs. Keep it concise and prioritize recent material.',
       },
     ],
-    tools: [{ type: 'browser_search' }],
-    tool_choice: 'required',
-    reasoning_effort: 'medium',
-    max_completion_tokens: 2600,
+    max_completion_tokens: 1400,
   }, 'Topic research');
   const content = result?.choices?.[0]?.message?.content;
   if (typeof content !== 'string' || content.trim().length < 80) {
     throw new Error('Groq research returned too little information. Try making the topic more specific.');
   }
-  return content.slice(0, 18000);
+  return content.slice(0, 10000);
 }
 
 async function groqJson(apiKey: string, system: string, prompt: string, schemaName: string, schema: any): Promise<any> {
