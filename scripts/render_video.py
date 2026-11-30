@@ -121,13 +121,13 @@ def main():
     voice_key = voice_rows[0]["r2_key"]
     captions_key = voice_key.rsplit(".", 1)[0] + ".captions.json"
 
-    footage_rows = request_json("GET", "footage_assets?select=id,r2_key&user_id=eq."
+    footage_rows = request_json("GET", "footage_assets?select=id,r2_key,use_count&user_id=eq."
                                  + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
     if not footage_rows:
         raise RuntimeError("Upload at least one Roblox gameplay clip to your R2 footage library before rendering.")
     footage = footage_rows[0]
 
-    music_rows = request_json("GET", "music_assets?select=id,r2_key&user_id=eq."
+    music_rows = request_json("GET", "music_assets?select=id,r2_key,use_count&user_id=eq."
                                + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
     music = music_rows[0] if music_rows else None
 
@@ -174,10 +174,10 @@ def main():
     request_json("PATCH", "videos?id=eq." + urllib.parse.quote(VIDEO_ID),
                  {"footage_asset_id": footage["id"], "music_asset_id": music["id"] if music else None})
     request_json("PATCH", "footage_assets?id=eq." + urllib.parse.quote(footage["id"]),
-                 {"use_count": "use_count + 1", "last_used_at": now})
+                 {"use_count": int(footage.get("use_count") or 0) + 1, "last_used_at": now})
     if music:
         request_json("PATCH", "music_assets?id=eq." + urllib.parse.quote(music["id"]),
-                     {"use_count": "use_count + 1", "last_used_at": now})
+                     {"use_count": int(music.get("use_count") or 0) + 1, "last_used_at": now})
     callback("succeeded", final_key)
 
 
