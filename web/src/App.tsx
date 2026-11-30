@@ -93,11 +93,11 @@ export default function App() {
       <header className="topbar"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><div className="breadcrumb">Workspace <span>/</span> <b>{page}</b></div><div className="topbar-right"><span className="system-status"><i/> Systems idle</span><button className="icon-button" title="Refresh data" onClick={() => setRefreshKey(v => v + 1)}><RefreshCw size={16}/></button><div className="top-avatar">{(session.user.email?.[0] || 'U').toUpperCase()}</div></div></header>
       <div className="page-content" key={page}>
         {page === 'Overview' && <Overview user={session.user} refreshKey={refreshKey} go={setPage} />}
-        {page === 'Generate' && <Generate user={session.user} notify={notify}/>}
+        {page === 'Generate' && <Generate user={session.user} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Video Library' && <VideoLibrary user={session.user} refreshKey={refreshKey}/>}
         {page === 'Scripts' && <Scripts user={session.user} refreshKey={refreshKey} notify={notify}/>}
-        {page === 'Footage Library' && <AssetLibrary user={session.user} kind="footage_assets" refreshKey={refreshKey}/>}
-        {page === 'Music Library' && <AssetLibrary user={session.user} kind="music_assets" refreshKey={refreshKey}/>}
+        {page === 'Footage Library' && <AssetLibrary user={session.user} kind="footage_assets" refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
+        {page === 'Music Library' && <AssetLibrary user={session.user} kind="music_assets" refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Publishing History' && <Publishing user={session.user} refreshKey={refreshKey}/>}
         {page === 'Settings' && <SettingsPage user={session.user} notify={notify}/>}
       </div>
@@ -155,7 +155,8 @@ function useRows(table: string, user: User, refreshKey: number, order = 'created
   useEffect(() => {
     let live = true;
     setLoading(true);
-    supabase!.from(table).select('*').eq('user_id', user.id).order(order, { ascending: false }).limit(100)
+    const selection = table === 'videos' ? '*, scripts(title,topic)' : '*';
+    supabase!.from(table).select(selection).eq('user_id', user.id).order(order, { ascending: false }).limit(100)
       .then(({ data, error: err }) => { if (!live) return; setRows(data || []); setError(err?.message || ''); setLoading(false); }, (err: unknown) => { if (!live) return; setError(err instanceof Error ? err.message : 'Could not load workspace data.'); setLoading(false); });
     return () => { live = false; };
   }, [table, user.id, refreshKey, order]);
@@ -178,11 +179,11 @@ function Overview({ user, refreshKey, go }: { user: User; refreshKey: number; go
     <div className="welcome-strip"><div className="welcome-icon"><Sparkles size={19}/></div><div><b>Your next story starts here.</b><p>Turn a Roblox moment into a short-form video, then send the same finished video to both platforms.</p></div><button onClick={()=>go('Generate')}>Create a video <ArrowUpRight size={15}/></button></div>
     <div className="section-title"><div><h2>At a glance</h2><p>Live counts from your workspace</p></div><span className="live-label"><i/> LIVE DATA</span></div>
     <div className="stats-grid">{stats.map(({label,value,note,icon:Icon},i)=><div className="stat-card" key={label}><div className="stat-top"><span>{label}</span><div className="stat-icon"><Icon size={17}/></div></div><div className="stat-value">{scripts.loading||videos.loading?'—':value}</div><div className="stat-note">{note}</div></div>)}</div>
-    <div className="dashboard-grid"><div className="panel recent-panel"><div className="panel-head"><div><h2>Recent videos</h2><p>Your latest production activity</p></div><button className="text-button" onClick={()=>go('Video Library')}>View library <ArrowUpRight size={14}/></button></div>{videos.loading?<div className="table-loading">Loading videos…</div>:videos.rows.length===0?<Empty title="Nothing rendered yet" detail="Your finished videos will show up here once the render pipeline is connected." action={<button className="secondary-button" onClick={()=>go('Generate')}>Start with a script</button>}/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody>{videos.rows.slice(0,5).map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.title || 'Roblox rant video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td></tr>)}</tbody></table></div>}</div>
+    <div className="dashboard-grid"><div className="panel recent-panel"><div className="panel-head"><div><h2>Recent videos</h2><p>Your latest production activity</p></div><button className="text-button" onClick={()=>go('Video Library')}>View library <ArrowUpRight size={14}/></button></div>{videos.loading?<div className="table-loading">Loading videos…</div>:videos.rows.length===0?<Empty title="Nothing rendered yet" detail="Your finished videos will show up here once the render pipeline is connected." action={<button className="secondary-button" onClick={()=>go('Generate')}>Start with a script</button>}/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody>{videos.rows.slice(0,5).map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.title || 'Roblox rant video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td></tr>)}</tbody></table></div>}</div>
       <div className="panel pipeline-panel"><div className="panel-head"><div><h2>Production pipeline</h2><p>From idea to upload</p></div><span className="pipeline-tag">5 / DAY</span></div><div className="pipeline-list">{[{n:'01',name:'Script generation',desc:'Gemini writes the story',icon:FileText},{n:'02',name:'Voiceover',desc:'Fish Audio creates narration',icon:AudioLines},{n:'03',name:'Video rendering',desc:'FFmpeg builds the Short / Reel',icon:Clapperboard},{n:'04',name:'Publishing',desc:'YouTube + Instagram',icon:Zap}].map(({n,name,desc,icon:Icon})=><div className="pipeline-step" key={n}><div className="pipeline-number">{n}</div><div className="pipeline-icon"><Icon size={16}/></div><div><b>{name}</b><small>{desc}</small></div><span className="pipeline-pending">Setup</span></div>)}</div><div className="pipeline-foot"><span><i/> Pipeline setup in progress</span><button onClick={()=>go('Settings')}>Configure <ArrowUpRight size={13}/></button></div></div></div>
   </>;
 }
-function Generate({ user, notify }: { user: User; notify: (s:string)=>void }) {
+function Generate({ user, notify, onRefresh }: { user: User; notify: (s:string)=>void; onRefresh:()=>void }) {
   const [topic,setTopic]=useState('');
   const [tone,setTone]=useState('Funny + relatable');
   const [length,setLength]=useState('30–40 seconds');
@@ -198,7 +199,7 @@ function Generate({ user, notify }: { user: User; notify: (s:string)=>void }) {
       const response = await fetch(workerUrl+'/api/generate/script',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${data.session?.access_token || ''}`},body:JSON.stringify({topic,tone,length})});
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Script generation failed');
-      setLastScript(result.script); notify('Script saved. Review it, then generate the voiceover.'); setTopic('');
+      setLastScript(result.script); onRefresh(); notify('Script saved. Review it, then generate the voiceover.'); setTopic('');
     } catch (err) { notify(err instanceof Error ? err.message : 'Could not generate script.'); }
     finally { setBusy(false); }
   }
@@ -210,7 +211,7 @@ function Generate({ user, notify }: { user: User; notify: (s:string)=>void }) {
       const response = await fetch('/api/generate/voiceover', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (data.session?.access_token || '') }, body: JSON.stringify({ script_id: lastScript.id }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Voiceover generation failed');
-      notify('Voiceover created. Render job dispatched.');
+      onRefresh(); notify('Voiceover created. Render job dispatched.');
     } catch (err) { notify(err instanceof Error ? err.message : 'Could not start rendering.'); }
     finally { setRenderBusy(false); }
   }
@@ -227,10 +228,40 @@ function Scripts({user,refreshKey,notify}:{user:User;refreshKey:number;notify:(s
   async function archive(id:string) { const {error}=await supabase!.from('scripts').update({status:'archived'}).eq('id',id).eq('user_id',user.id); if(error)notify(error.message); else notify('Script archived.'); }
   return <><PageHeading eyebrow="CONTENT" title="Script library" detail="Your story ideas and approved narrations, all in one place."/><div className="panel"><div className="panel-head"><div><h2>All scripts</h2><p>{rows.length} saved scripts</p></div><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search scripts…"/></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:filtered.length===0?<Empty title="No scripts found" detail={query?'Try another search term.':'Your generated scripts will appear here.'}/>:<div className="script-list">{filtered.map(s=><article className="script-row" key={s.id}><div className="script-file"><FileText size={18}/></div><div className="script-content"><b>{s.title || s.topic}</b><p>{s.hook || s.narration?.slice(0,160)}</p><div className="script-meta"><span>{dateLabel(s.created_at)}</span><Status value={s.status}/></div></div>{s.status!=='archived'&&<button className="icon-button" title="Archive script" onClick={()=>archive(s.id)}><Archive size={16}/></button>}</article>)}</div>}</div></>;
 }
-function AssetLibrary({user,kind,refreshKey}:{user:User;kind:'footage_assets'|'music_assets';refreshKey:number}) {
+function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'footage_assets'|'music_assets';refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows(kind,user,refreshKey);
+  const [uploading,setUploading]=useState(false);
+  const [managing,setManaging]=useState('');
   const footage=kind==='footage_assets';
-  return <><PageHeading eyebrow="ASSET LIBRARY" title={footage?'Gameplay footage':'Background music'} detail={footage?'Manage the Roblox parkour clips used behind your voiceovers.':'Manage music tracks mixed quietly under each narration.'} action={<button className="primary-button" disabled title="R2 upload endpoint is being implemented"><CloudUpload size={16}/> Upload {footage?'footage':'music'}</button>}/><div className="asset-summary"><div className="asset-summary-icon">{footage?<Film size={19}/>:<Music2 size={19}/>}</div><div><b>{rows.length} {footage?'gameplay clips':'music tracks'}</b><span>Stored in your private asset library</span></div><div className="asset-summary-right"><span className="status status-neutral"><i/> R2 connection pending</span></div></div><div className="panel"><div className="panel-head"><div><h2>{footage?'Footage collection':'Music collection'}</h2><p>Assets are rotated to avoid recent repeats.</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title={footage?'No gameplay uploaded yet':'No music uploaded yet'} detail="Your uploaded assets will be listed here once the R2 storage connection is configured."/>:<div className="table-wrap"><table><thead><tr><th>FILE</th><th>USAGE</th><th>LAST USED</th><th>STATUS</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><div className="video-name"><div className="mini-thumb">{footage?<Film size={15}/>:<Music2 size={15}/>}</div><span>{r.original_name || r.r2_key}</span></div></td><td>{r.use_count || 0} times</td><td className="muted-cell">{dateLabel(r.last_used_at)}</td><td><Status value={r.enabled?'valid':'archived'}/></td></tr>)}</tbody></table></div>}</div></>;
+  async function upload(file?:File) {
+    if(!file)return;
+    if(file.size>90*1024*1024){notify('File must be under 90 MB.');return;}
+    setUploading(true);
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const response=await fetch(workerUrl+'/api/assets/upload?kind='+kind+'&name='+encodeURIComponent(file.name),{
+        method:'POST',headers:{Authorization:'Bearer '+(data.session?.access_token||''),'Content-Type':file.type},body:file
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Upload failed.');
+      notify('Asset uploaded to your private library.');onRefresh();
+    } catch(err){notify(err instanceof Error?err.message:'Could not upload asset.');}
+    finally{setUploading(false);}
+  }
+  async function manage(id:string,action:'toggle'|'delete',enabled?:boolean) {
+    if(action==='delete'&&!window.confirm('Delete this asset and its stored file?'))return;
+    setManaging(id);
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const response=await fetch(workerUrl+'/api/assets/manage',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({kind,id,action,enabled})});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Could not update asset.');
+      notify(action==='delete'?'Asset deleted.':'Asset status updated.');onRefresh();
+    } catch(err){notify(err instanceof Error?err.message:'Could not update asset.');}
+    finally{setManaging('');}
+  }
+  const accept=footage?'video/mp4,video/webm,video/quicktime':'audio/mpeg,audio/mp4,audio/wav,audio/x-wav,audio/aac,audio/ogg';
+  return <><PageHeading eyebrow="ASSET LIBRARY" title={footage?'Gameplay footage':'Background music'} detail={footage?'Manage the Roblox parkour clips used behind your voiceovers.':'Manage music tracks mixed quietly under each narration.'} action={<label className="primary-button upload-label"><CloudUpload size={16}/>{uploading?'Uploading…':'Upload '+(footage?'footage':'music')}<input type="file" accept={accept} disabled={uploading} onChange={e=>{const file=e.target.files?.[0];void upload(file);e.currentTarget.value='';}} hidden/></label>}/><div className="asset-summary"><div className="asset-summary-icon">{footage?<Film size={19}/>:<Music2 size={19}/>}</div><div><b>{rows.length} {footage?'gameplay clips':'music tracks'}</b><span>Stored in your private R2 library · max 90 MB each</span></div><div className="asset-summary-right"><span className="status status-good"><i/> Upload ready when R2 is bound</span></div></div><div className="panel"><div className="panel-head"><div><h2>{footage?'Footage collection':'Music collection'}</h2><p>Least-recently-used assets are selected first to reduce repeats.</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title={footage?'No gameplay uploaded yet':'No music uploaded yet'} detail="Upload a file to add it to your private R2 asset library."/>:<div className="table-wrap"><table><thead><tr><th>FILE</th><th>USAGE</th><th>LAST USED</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><div className="video-name"><div className="mini-thumb">{footage?<Film size={15}/>:<Music2 size={15}/>}</div><span>{r.original_name || r.r2_key}</span></div></td><td>{r.use_count || 0} times</td><td className="muted-cell">{dateLabel(r.last_used_at)}</td><td><Status value={r.enabled?'valid':'archived'}/></td><td><div className="asset-actions"><button className="secondary-button" disabled={managing===r.id} onClick={()=>manage(r.id,'toggle',!r.enabled)}>{r.enabled?'Disable':'Enable'}</button><button className="icon-button" title="Delete asset" disabled={managing===r.id} onClick={()=>manage(r.id,'delete')}><Archive size={15}/></button></div></td></tr>)}</tbody></table></div>}</div></>;
 }
 function Publishing({user,refreshKey}:{user:User;refreshKey:number}) {
   const {rows,loading,error}=useRows('publishing_jobs',user,refreshKey);
