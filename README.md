@@ -98,3 +98,100 @@ The dashboard Settings page accepts the Gemini API key, Fish Audio API key, and 
 ### Asset requirement
 
 The render workflow requires at least one enabled footage asset in `footage_assets` and its matching source object in R2. Music is optional. The dashboard's asset-upload flow is not connected yet, so don't expect the Upload buttons to work yet; asset upload is the next integration step.
+
+
+## Current end-to-end features
+
+- Gemini script generation with structured JSON and duplicate detection.
+- Fish Audio timestamped narration; alignment snapshots are combined into a word-timing track.
+- R2 asset upload from the dashboard (MP4/WebM/MOV footage; MP3/MP4/WAV/AAC/OGG music), per-file enable/disable/delete, and private final-video downloads. Each browser upload is capped at 90 MB.
+- GitHub Actions + FFmpeg rendering: 1080×1920, gameplay background, narration, optional low-volume music, karaoke-style captions, MP4 output in R2.
+- Manual publishing from each rendered video to YouTube Shorts and Instagram Reels. Each platform has its own publishing job and failure state.
+- A five-minute Worker cron checks the Asia/Kolkata schedule and can create up to five scripts/voiceovers/renders per day when automation is enabled. Publishing is deliberately a separate manual action.
+- Dashboard build and Worker type checks run in GitHub Actions.
+
+## Finish Cloudflare R2 setup when the bucket is created
+
+The code is prepared for a private bucket named `rantloop-media`. The R2 binding is intentionally not declared in Wrangler until that bucket exists, so a deployment does not fail while the bucket is absent.
+
+1. Create a **private** R2 bucket named `rantloop-media`.
+2. In `wrangler.jsonc`, add this top-level property:
+   ```json
+   "r2_buckets": [
+     { "binding": "MEDIA", "bucket_name": "rantloop-media" }
+   ],
+   ```
+3. Create an R2 API token scoped only to this bucket, with object read/write permissions. Use its Access Key ID and Secret Access Key in the Worker and GitHub Actions secrets below.
+4. Set the Worker runtime variables/secrets:
+   - `R2_ACCOUNT_ID`
+   - `R2_BUCKET_NAME=rantloop-media`
+   - `R2_ACCESS_KEY_ID` (secret)
+   - `R2_SECRET_ACCESS_KEY` (secret)
+   - `META_GRAPH_VERSION=v26.0` (optional override)
+5. Deploy the Worker. The `MEDIA` binding is used for private object writes/reads; the S3 credentials are used only to sign a one-hour private download URL for Instagram's server-side fetch.
+
+## Worker runtime variables and secrets
+
+- `SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_SECRET_KEY` (secret; server-side only)
+- `CREDENTIAL_ENCRYPTION_KEY` (secret; base64-encoded 32 random bytes)
+- `GITHUB_TOKEN` (secret; repository Actions write permission)
+- `GITHUB_OWNER=rantloopstudio`
+- `GITHUB_REPO=rantloop`
+- `GITHUB_WORKFLOW=render-video.yml`
+- `GITHUB_BRANCH=main`
+- `RENDER_CALLBACK_SECRET` (secret)
+- The four R2 settings above once the bucket exists.
+
+## GitHub Actions secrets
+
+- `SUPABASE_URL`
+- `SUPABASE_SECRET_KEY`
+- `R2_ACCOUNT_ID`
+- `R2_BUCKET_NAME=rantloop-media`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `RENDER_CALLBACK_URL=https://rantloop.rantloopstudio.workers.dev/api/render/callback`
+- `RENDER_CALLBACK_SECRET` (same value as Worker secret)
+
+## Social publishing connections
+
+Save these JSON objects in **Settings → AI provider credentials**. The Worker encrypts them before storing them. The actual token values are never sent back to the dashboard.
+
+**YouTube** (OAuth refresh-token credentials with the `youtube.upload` scope):
+```json
+{
+  "client_id": "YOUR_GOOGLE_OAUTH_CLIENT_ID",
+  "client_secret": "YOUR_GOOGLE_OAUTH_CLIENT_SECRET",
+  "refresh_token": "YOUR_GOOGLE_REFRESH_TOKEN",
+  "privacy_status": "private",
+  "made_for_kids": false
+}
+```
+Change `privacy_status` to `public` only when you're ready for the channel to publish publicly. Google Cloud must have YouTube Data API v3 enabled and the OAuth consent/client configured.
+
+**Instagram** (professional Creator/Business account connected to a Facebook Page; the token needs Instagram content-publishing permissions):
+```json
+{
+  "ig_user_id": "YOUR_INSTAGRAM_PROFESSIONAL_ACCOUNT_ID",
+  "page_access_token": "YOUR_PAGE_ACCESS_TOKEN"
+}
+```
+The Instagram workflow creates a Reel container, checks processing status on the five-minute Worker cron, then publishes it when Meta reports `FINISHED`. Meta requires the video URL to be fetchable; RantLoop creates a one-hour presigned URL for the private R2 object.
+
+Publishing is manual from a rendered video's **Publish** button. YouTube and Instagram are handled independently: one can succeed even if the other fails. A repeated publish request will not republish a platform job already marked successful.
+
+## Build-time web variables
+
+These remain separate from Worker runtime secrets:
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_PUBLISHABLE_KEY`
+- `VITE_WORKER_URL` is optional when the frontend and Worker share the same origin.
+
+## Current limitations
+
+- Cloudflare R2 bucket/binding and R2 API credentials still need to be created/configured by the account owner.
+- A real Gemini → Fish Audio → FFmpeg → R2 test requires valid provider keys, at least one gameplay clip, and the R2 setup above.
+- YouTube and Instagram require the account owner's own valid developer app and publishing credentials. No login, identity, or platform verification is bypassed.
+- The scheduler generates and renders only; posting is a separate manual action.
