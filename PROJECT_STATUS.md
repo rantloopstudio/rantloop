@@ -21,7 +21,7 @@ Last updated: 2026-11-30
 ## Still required from the account owner
 
 - Create the private Backblaze B2 bucket `rantloop-media`.
-- Create a bucket-scoped read/write application key.
+- Create a bucket-scoped application key with list/read/write/delete file permissions.
 - Add `B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET_NAME`, `B2_KEY_ID`, and `B2_APPLICATION_KEY` to Cloudflare Worker settings.
 - Add the same B2 values as GitHub Actions repository secrets.
 - Confirm existing Worker runtime variables/secrets are configured, including Supabase keys, credential encryption key, GitHub Actions token and callback secret.
