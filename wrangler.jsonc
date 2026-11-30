@@ -7,7 +7,7 @@
   "observability": {
     "enabled": true
   },
-  "assets": {
+  "r2_buckets": [\n    { "binding": "MEDIA", "bucket_name": "rantloop-media" }\n  ],\n  "assets": {
     "directory": "./web/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
