@@ -1,3 +1,4 @@
+import { AwsClient } from 'aws4fetch';
 import { decryptSecret, encryptSecret, maskSecret } from './lib/crypto';
 
 export interface Env {
@@ -11,6 +12,11 @@ export interface Env {
   GITHUB_WORKFLOW: string;
   GITHUB_BRANCH: string;
   RENDER_CALLBACK_SECRET: string;
+  R2_ACCOUNT_ID: string;
+  R2_ACCESS_KEY_ID: string;
+  R2_SECRET_ACCESS_KEY: string;
+  R2_BUCKET_NAME: string;
+  META_GRAPH_VERSION?: string;
   MEDIA?: R2Bucket;
 }
 
@@ -129,6 +135,199 @@ async function manageAsset(env: Env, user: User, input: any): Promise<Response> 
     return json({ ok: true });
   }
   return json({ error: 'Unknown asset action.' }, 400);
+}
+
+function parseCredentialJson(raw: string, provider: string): any {
+  try { return JSON.parse(raw); }
+  catch { throw new Error('The ' + provider + ' connection must be saved as valid JSON in Settings.'); }
+}
+
+async function r2PresignedGet(env: Env, key: string): Promise<string> {
+  const account = required(env.R2_ACCOUNT_ID, 'R2_ACCOUNT_ID');
+  const bucket = required(env.R2_BUCKET_NAME, 'R2_BUCKET_NAME');
+  const signer = new AwsClient({
+    accessKeyId: required(env.R2_ACCESS_KEY_ID, 'R2_ACCESS_KEY_ID'),
+    secretAccessKey: required(env.R2_SECRET_ACCESS_KEY, 'R2_SECRET_ACCESS_KEY'),
+    service: 's3',
+    region: 'auto',
+  });
+  const encodedKey = key.split('/').map((part) => encodeURIComponent(part)).join('/');
+  const url = new URL('https://' + bucket + '.' + account + '.r2.cloudflarestorage.com/' + encodedKey);
+  url.searchParams.set('X-Amz-Expires', '3600');
+  const signed = await signer.sign(new Request(url, { method: 'GET' }), { aws: { signQuery: true } });
+  return signed.url;
+}
+
+async function youtubeAccessToken(config: any): Promise<string> {
+  for (const field of ['client_id', 'client_secret', 'refresh_token']) {
+    if (typeof config[field] !== 'string' || !config[field]) throw new Error('YouTube connection JSON is missing ' + field + '.');
+  }
+  const body = new URLSearchParams({
+    client_id: config.client_id, client_secret: config.client_secret,
+    refresh_token: config.refresh_token, grant_type: 'refresh_token',
+  });
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+  });
+  const result: any = await response.json();
+  if (!response.ok || !result.access_token) throw new Error(result.error_description || result.error || 'Could not refresh the YouTube access token.');
+  return result.access_token;
+}
+
+async function publishYoutube(env: Env, userId: string, video: any, script: any): Promise<any> {
+  const config = parseCredentialJson(await readCredential(env, userId, 'youtube'), 'YouTube');
+  const token = await youtubeAccessToken(config);
+  const object = await env.MEDIA!.get(video.r2_key);
+  if (!object) throw new Error('The rendered MP4 is missing from R2.');
+  const title = String(script.title || 'Roblox storytime').slice(0, 100);
+  const metadata = {
+    snippet: {
+      title,
+      description: String(config.description_prefix || 'Roblox storytime and relatable gaming moments.') + '\n\n#roblox #shorts',
+      categoryId: '20',
+      tags: ['Roblox', 'Shorts', 'Gaming', 'Storytime'],
+    },
+    status: {
+      privacyStatus: ['public', 'unlisted', 'private'].includes(config.privacy_status) ? config.privacy_status : 'private',
+      selfDeclaredMadeForKids: false,
+    },
+  };
+  const init = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Length': String(object.size),
+      'X-Upload-Content-Type': 'video/mp4',
+    },
+    body: JSON.stringify(metadata),
+  });
+  if (!init.ok) throw new Error('YouTube upload initialization failed (' + init.status + '): ' + (await init.text()).slice(0, 300));
+  const uploadUrl = init.headers.get('Location');
+  if (!uploadUrl) throw new Error('YouTube did not return a resumable upload URL.');
+  const upload = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'video/mp4', 'Content-Length': String(object.size) },
+    body: object.body,
+  });
+  const result: any = await upload.json().catch(() => ({}));
+  if (!upload.ok || !result.id) throw new Error('YouTube video upload failed (' + upload.status + '): ' + JSON.stringify(result).slice(0, 300));
+  return { external_id: result.id, external_url: 'https://www.youtube.com/shorts/' + result.id };
+}
+
+async function createInstagramContainer(env: Env, userId: string, video: any, script: any): Promise<any> {
+  const config = parseCredentialJson(await readCredential(env, userId, 'instagram'), 'Instagram');
+  if (!config.ig_user_id || !config.page_access_token) throw new Error('Instagram connection JSON needs ig_user_id and page_access_token.');
+  const version = env.META_GRAPH_VERSION || 'v26.0';
+  const videoUrl = await r2PresignedGet(env, video.r2_key);
+  const form = new URLSearchParams({
+    media_type: 'REELS', video_url: videoUrl,
+    caption: String(script.title || 'Roblox storytime') + ' #roblox #gaming #reels',
+    share_to_feed: 'true',
+    access_token: config.page_access_token,
+  });
+  const response = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(config.ig_user_id) + '/media', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form,
+  });
+  const result: any = await response.json();
+  if (!response.ok || !result.id) throw new Error(result?.error?.message || 'Instagram container creation failed.');
+  return { container_id: result.id };
+}
+
+async function processInstagramContainers(env: Env): Promise<void> {
+  const jobs = await db(env, 'publishing_jobs?select=id,user_id,video_id,external_id&platform=eq.instagram&status=eq.running&limit=20');
+  for (const job of jobs || []) {
+    try {
+      const config = parseCredentialJson(await readCredential(env, job.user_id, 'instagram'), 'Instagram');
+      const version = env.META_GRAPH_VERSION || 'v26.0';
+      const statusResponse = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(job.external_id) +
+        '?fields=status_code,status&access_token=' + encodeURIComponent(config.page_access_token));
+      const status: any = await statusResponse.json();
+      if (!statusResponse.ok) throw new Error(status?.error?.message || 'Instagram container status check failed.');
+      if (status.status_code === 'ERROR' || status.status_code === 'EXPIRED') {
+        throw new Error(status.status || 'Instagram rejected or expired the Reel container.');
+      }
+      if (status.status_code !== 'FINISHED') continue;
+      const publishResponse = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(config.ig_user_id) + '/media_publish', {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ creation_id: job.external_id, access_token: config.page_access_token }),
+      });
+      const published: any = await publishResponse.json();
+      if (!publishResponse.ok || !published.id) throw new Error(published?.error?.message || 'Instagram Reel publish failed.');
+      await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
+        method: 'PATCH', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ status: 'succeeded', external_id: published.id, external_url: 'https://www.instagram.com/reel/' + published.id + '/', error: null }),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Instagram publishing failed.';
+      await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
+        method: 'PATCH', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+      }).catch(() => null);
+    }
+  }
+}
+
+async function publishVideo(env: Env, user: User, videoId: string): Promise<any> {
+  if (!env.MEDIA) throw new Error('R2 storage is not connected.');
+  const videos = await db(env, 'videos?select=id,user_id,script_id,r2_key,status&user_id=eq.' +
+    encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
+  const video = videos?.[0];
+  if (!video || video.status !== 'rendered' || !video.r2_key) throw new Error('Only successfully rendered videos can be published.');
+  const scripts = await db(env, 'scripts?select=id,title,narration&user_id=eq.' + encodeURIComponent(user.id) +
+    '&id=eq.' + encodeURIComponent(video.script_id));
+  const script = scripts?.[0];
+  if (!script) throw new Error('The source script for this video could not be found.');
+  const outcomes: any = {};
+  for (const platform of ['youtube', 'instagram']) {
+    const existing = await db(env, 'publishing_jobs?select=id,status,external_id&user_id=eq.' +
+      encodeURIComponent(user.id) + '&video_id=eq.' + encodeURIComponent(video.id) + '&platform=eq.' + platform);
+    let job = existing?.[0];
+    if (job?.status === 'succeeded') { outcomes[platform] = { status: 'succeeded', external_id: job.external_id }; continue; }
+    if (!job) {
+      const created = await db(env, 'publishing_jobs?on_conflict=video_id,platform', {
+        method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+        body: JSON.stringify({ user_id: user.id, video_id: video.id, platform, idempotency_key: video.id + ':' + platform, status: 'running', attempts: 1 }),
+      });
+      job = created?.[0];
+      if (!job) {
+        const reread = await db(env, 'publishing_jobs?select=id,status,external_id&user_id=eq.' +
+          encodeURIComponent(user.id) + '&video_id=eq.' + encodeURIComponent(video.id) + '&platform=eq.' + platform);
+        job = reread?.[0];
+      }
+    } else {
+      await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
+        method: 'PATCH', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ status: 'running', attempts: 1, error: null }),
+      });
+    }
+    if (!job) { outcomes[platform] = { status: 'failed', error: 'Could not create publishing job.' }; continue; }
+    try {
+      if (platform === 'youtube') {
+        const result = await publishYoutube(env, user.id, video, script);
+        await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ status: 'succeeded', external_id: result.external_id, external_url: result.external_url, error: null }),
+        });
+        outcomes.youtube = { status: 'succeeded', ...result };
+      } else {
+        const result = await createInstagramContainer(env, user.id, video, script);
+        await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ status: 'running', external_id: result.container_id, error: null }),
+        });
+        outcomes.instagram = { status: 'processing', container_id: result.container_id };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Publishing failed.';
+      await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
+        method: 'PATCH', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+      }).catch(() => null);
+      outcomes[platform] = { status: 'failed', error: message };
+    }
+  }
+  return outcomes;
 }
 
 async function getVideoFile(env: Env, user: User, videoId: string): Promise<Response> {
@@ -415,7 +614,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
 
 export default {
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(runScheduler(env));
+    ctx.waitUntil(Promise.all([runScheduler(env), processInstagramContainers(env)]));
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -441,7 +640,7 @@ export default {
           const input: any = await request.json();
           const provider = String(input.provider || '');
           const secret = String(input.secret || '').trim();
-          if (!['gemini', 'fish_audio', 'fish_audio_voice'].includes(provider)) return json({ error: 'Unsupported credential type.' }, 400);
+          if (!['gemini', 'fish_audio', 'fish_audio_voice', 'youtube', 'instagram'].includes(provider)) return json({ error: 'Unsupported credential type.' }, 400);
           if (secret.length < 6 || secret.length > 4096) return json({ error: 'Enter a valid credential value.' }, 400);
           await saveCredential(env, user.id, provider, secret);
           return json({ ok: true, provider, masked_hint: maskSecret(secret) });
@@ -458,6 +657,13 @@ export default {
         const videoFileMatch = url.pathname.match(/^\/api\/videos\/([0-9a-f-]{36})\/file$/i);
         if (request.method === 'GET' && videoFileMatch) {
           return await getVideoFile(env, user, videoFileMatch[1]);
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/publish') {
+          const input: any = await request.json();
+          if (!/^[0-9a-f-]{36}$/i.test(String(input.video_id || ''))) return json({ error: 'A valid video_id is required.' }, 400);
+          const results = await publishVideo(env, user, input.video_id);
+          return json({ ok: true, results }, 202);
         }
 
         if (request.method === 'POST' && url.pathname === '/api/generate/script') {
