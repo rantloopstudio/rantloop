@@ -12,12 +12,12 @@ export interface Env {
   GITHUB_WORKFLOW: string;
   GITHUB_BRANCH: string;
   RENDER_CALLBACK_SECRET: string;
-  R2_ACCOUNT_ID: string;
-  R2_ACCESS_KEY_ID: string;
-  R2_SECRET_ACCESS_KEY: string;
-  R2_BUCKET_NAME: string;
+  B2_ENDPOINT: string;
+  B2_REGION: string;
+  B2_BUCKET_NAME: string;
+  B2_KEY_ID: string;
+  B2_APPLICATION_KEY: string;
   META_GRAPH_VERSION?: string;
-  MEDIA?: R2Bucket;
 }
 
 type User = { id: string; email?: string };
@@ -33,6 +33,55 @@ function json(body: unknown, status = 200): Response {
 function required(value: string | undefined, name: string): string {
   if (!value) throw new Error('Server configuration missing: ' + name);
   return value;
+}
+
+async function b2ObjectUrl(env: Env, key: string): Promise<URL> {
+  const endpoint = required(env.B2_ENDPOINT, 'B2_ENDPOINT').replace(/\\/+$/, '');
+  const bucket = required(env.B2_BUCKET_NAME, 'B2_BUCKET_NAME');
+  const parsed = new URL(endpoint);
+  if (parsed.protocol !== 'https:') throw new Error('B2_ENDPOINT must use HTTPS.');
+  const encodedKey = key.split('/').map((part) => encodeURIComponent(part)).join('/');
+  return new URL(endpoint + '/' + encodeURIComponent(bucket) + '/' + encodedKey);
+}
+
+function b2Signer(env: Env): AwsClient {
+  return new AwsClient({
+    accessKeyId: required(env.B2_KEY_ID, 'B2_KEY_ID'),
+    secretAccessKey: required(env.B2_APPLICATION_KEY, 'B2_APPLICATION_KEY'),
+    service: 's3',
+    region: required(env.B2_REGION, 'B2_REGION'),
+  });
+}
+
+async function b2Fetch(env: Env, key: string, method: string, body?: ArrayBuffer | Uint8Array | string, contentType?: string): Promise<Response> {
+  const url = await b2ObjectUrl(env, key);
+  const headers: Record<string, string> = {};
+  if (contentType) headers['Content-Type'] = contentType;
+  const signed = await b2Signer(env).sign(url.toString(), {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body }),
+  });
+  return fetch(signed);
+}
+
+async function b2Put(env: Env, key: string, body: ArrayBuffer | Uint8Array | string, contentType: string): Promise<void> {
+  const response = await b2Fetch(env, key, 'PUT', body, contentType);
+  if (!response.ok) throw new Error('Backblaze B2 upload failed (' + response.status + '): ' + (await response.text()).slice(0, 300));
+}
+
+async function b2Delete(env: Env, key: string): Promise<void> {
+  const response = await b2Fetch(env, key, 'DELETE');
+  if (!response.ok && response.status !== 404) {
+    throw new Error('Backblaze B2 delete failed (' + response.status + '): ' + (await response.text()).slice(0, 300));
+  }
+}
+
+async function b2ObjectExists(env: Env, key: string): Promise<boolean> {
+  const response = await b2Fetch(env, key, 'HEAD');
+  if (response.status === 404) return false;
+  if (!response.ok) throw new Error('Backblaze B2 check failed (' + response.status + ').');
+  return true;
 }
 
 async function db(env: Env, path: string, init: RequestInit = {}): Promise<any> {
@@ -82,7 +131,6 @@ async function saveCredential(env: Env, userId: string, provider: string, secret
 }
 
 async function uploadAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
-  if (!env.MEDIA) return json({ error: 'R2 storage is not connected. Attach the MEDIA bucket binding first.' }, 409);
   const kind = url.searchParams.get('kind');
   if (kind !== 'footage_assets' && kind !== 'music_assets') return json({ error: 'Choose footage_assets or music_assets.' }, 400);
   const contentType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
@@ -90,55 +138,52 @@ async function uploadAsset(request: Request, env: Env, user: User, url: URL): Pr
     ? ['video/mp4', 'video/webm', 'video/quicktime']
     : ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/ogg'];
   if (!allowed.includes(contentType)) return json({ error: 'Unsupported file type: ' + contentType }, 415);
+  const maxBytes = 40 * 1024 * 1024;
   const lengthHeader = request.headers.get('Content-Length');
-  if (lengthHeader && Number(lengthHeader) > 90 * 1024 * 1024) return json({ error: 'Upload must be under 90 MB.' }, 413);
+  if (lengthHeader && Number(lengthHeader) > maxBytes) return json({ error: 'Upload must be under 40 MB.' }, 413);
   if (!request.body) return json({ error: 'Upload body is empty.' }, 400);
   const originalName = (url.searchParams.get('name') || 'upload').slice(0, 180);
-  const safeName = originalName.normalize('NFKC').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '').slice(-100) || 'upload';
+  const safeName = originalName.normalize('NFKC').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\\.+/, '').slice(-100) || 'upload';
   const key = 'assets/' + user.id + '/' + kind + '/' + crypto.randomUUID() + '-' + safeName;
   let uploadedBytes = 0;
   const limitedBody = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       uploadedBytes += chunk.byteLength;
-      if (uploadedBytes > 90 * 1024 * 1024) throw new Error('Upload must be under 90 MB.');
+      if (uploadedBytes > maxBytes) throw new Error('Upload must be under 40 MB.');
       controller.enqueue(chunk);
     },
   }));
-  await env.MEDIA.put(key, limitedBody, { httpMetadata: { contentType } });
+  const bytes = await new Response(limitedBody).arrayBuffer();
+  await b2Put(env, key, bytes, contentType);
   try {
     const rows = await db(env, kind, {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ user_id: user.id, r2_key: key, original_name: originalName, enabled: true }),
+      method: 'POST', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ user_id: user.id, storage_key: key, original_name: originalName, enabled: true }),
     });
     if (!rows?.[0]) throw new Error('Asset metadata was not saved.');
     return json({ ok: true, asset: rows[0] }, 201);
   } catch (error) {
-    await env.MEDIA.delete(key).catch(() => null);
+    await b2Delete(env, key).catch(() => null);
     throw error;
   }
 }
 
 async function manageAsset(env: Env, user: User, input: any): Promise<Response> {
-  if (!env.MEDIA) return json({ error: 'R2 storage is not connected.' }, 409);
   const kind = input.kind;
   const id = String(input.id || '');
-  if (!['footage_assets', 'music_assets'].includes(kind) || !/^[0-9a-f-]{36}$/i.test(id)) {
-    return json({ error: 'Invalid asset request.' }, 400);
-  }
-  const rows = await db(env, kind + '?select=id,r2_key,enabled&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id));
+  if (!['footage_assets', 'music_assets'].includes(kind) || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: 'Invalid asset request.' }, 400);
+  const rows = await db(env, kind + '?select=id,storage_key,enabled&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id));
   const asset = rows?.[0];
   if (!asset) return json({ error: 'Asset not found.' }, 404);
   if (input.action === 'toggle') {
     const updated = await db(env, kind + '?user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id), {
-      method: 'PATCH', headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ enabled: input.enabled === true }),
+      method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ enabled: input.enabled === true }),
     });
     return json({ ok: true, asset: updated?.[0] || null });
   }
   if (input.action === 'delete') {
-    if (!asset.r2_key.startsWith('assets/' + user.id + '/' + kind + '/')) return json({ error: 'Asset path validation failed.' }, 403);
-    await env.MEDIA.delete(asset.r2_key);
+    if (!asset.storage_key?.startsWith('assets/' + user.id + '/' + kind + '/')) return json({ error: 'Asset path validation failed.' }, 403);
+    await b2Delete(env, asset.storage_key);
     await db(env, kind + '?user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
     return json({ ok: true });
   }
@@ -150,19 +195,10 @@ function parseCredentialJson(raw: string, provider: string): any {
   catch { throw new Error('The ' + provider + ' connection must be saved as valid JSON in Settings.'); }
 }
 
-async function r2PresignedGet(env: Env, key: string): Promise<string> {
-  const account = required(env.R2_ACCOUNT_ID, 'R2_ACCOUNT_ID');
-  const bucket = required(env.R2_BUCKET_NAME, 'R2_BUCKET_NAME');
-  const signer = new AwsClient({
-    accessKeyId: required(env.R2_ACCESS_KEY_ID, 'R2_ACCESS_KEY_ID'),
-    secretAccessKey: required(env.R2_SECRET_ACCESS_KEY, 'R2_SECRET_ACCESS_KEY'),
-    service: 's3',
-    region: 'auto',
-  });
-  const encodedKey = key.split('/').map((part) => encodeURIComponent(part)).join('/');
-  const url = new URL('https://' + account + '.r2.cloudflarestorage.com/' + bucket + '/' + encodedKey);
+async function b2PresignedGet(env: Env, key: string): Promise<string> {
+  const url = await b2ObjectUrl(env, key);
   url.searchParams.set('X-Amz-Expires', '3600');
-  const signed = await signer.sign(new Request(url, { method: 'GET' }), { aws: { signQuery: true } });
+  const signed = await b2Signer(env).sign(new Request(url, { method: 'GET' }), { aws: { signQuery: true } });
   return signed.url;
 }
 
@@ -185,8 +221,8 @@ async function youtubeAccessToken(config: any): Promise<string> {
 async function publishYoutube(env: Env, userId: string, video: any, script: any): Promise<any> {
   const config = parseCredentialJson(await readCredential(env, userId, 'youtube'), 'YouTube');
   const token = await youtubeAccessToken(config);
-  const object = await env.MEDIA!.get(video.r2_key);
-  if (!object) throw new Error('The rendered MP4 is missing from R2.');
+  const object = await b2Fetch(env, video.storage_key, 'GET');
+  if (!object.ok || !object.body) throw new Error('The rendered MP4 is missing from Backblaze B2.');
   const title = String(script.title || 'Roblox storytime').slice(0, 100);
   const metadata = {
     snippet: {
@@ -205,7 +241,7 @@ async function publishYoutube(env: Env, userId: string, video: any, script: any)
     headers: {
       Authorization: 'Bearer ' + token,
       'Content-Type': 'application/json; charset=UTF-8',
-      'X-Upload-Content-Length': String(object.size),
+      'X-Upload-Content-Length': String(object.headers.get('Content-Length') || '0'),
       'X-Upload-Content-Type': 'video/mp4',
     },
     body: JSON.stringify(metadata),
@@ -215,7 +251,7 @@ async function publishYoutube(env: Env, userId: string, video: any, script: any)
   if (!uploadUrl) throw new Error('YouTube did not return a resumable upload URL.');
   const upload = await fetch(uploadUrl, {
     method: 'PUT',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'video/mp4', 'Content-Length': String(object.size) },
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'video/mp4', 'Content-Length': String(object.headers.get('Content-Length') || '0') },
     body: object.body,
   });
   const result: any = await upload.json().catch(() => ({}));
@@ -227,7 +263,7 @@ async function createInstagramContainer(env: Env, userId: string, video: any, sc
   const config = parseCredentialJson(await readCredential(env, userId, 'instagram'), 'Instagram');
   if (!config.ig_user_id || !config.page_access_token) throw new Error('Instagram connection JSON needs ig_user_id and page_access_token.');
   const version = env.META_GRAPH_VERSION || 'v26.0';
-  const videoUrl = await r2PresignedGet(env, video.r2_key);
+  const videoUrl = await b2PresignedGet(env, video.storage_key);
   const form = new URLSearchParams({
     media_type: 'REELS', video_url: videoUrl,
     caption: String(script.title || 'Roblox storytime') + ' #roblox #gaming #reels',
@@ -277,11 +313,10 @@ async function processInstagramContainers(env: Env): Promise<void> {
 }
 
 async function publishVideo(env: Env, user: User, videoId: string): Promise<any> {
-  if (!env.MEDIA) throw new Error('R2 storage is not connected.');
-  const videos = await db(env, 'videos?select=id,user_id,script_id,r2_key,status&user_id=eq.' +
+  const videos = await db(env, 'videos?select=id,user_id,script_id,storage_key,status&user_id=eq.' +
     encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
   const video = videos?.[0];
-  if (!video || video.status !== 'rendered' || !video.r2_key) throw new Error('Only successfully rendered videos can be published.');
+  if (!video || video.status !== 'rendered' || !video.storage_key) throw new Error('Only successfully rendered videos can be published.');
   const scripts = await db(env, 'scripts?select=id,title,narration&user_id=eq.' + encodeURIComponent(user.id) +
     '&id=eq.' + encodeURIComponent(video.script_id));
   const script = scripts?.[0];
@@ -306,8 +341,7 @@ async function publishVideo(env: Env, user: User, videoId: string): Promise<any>
       }
     } else {
       await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
-        method: 'PATCH', headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ status: 'running', attempts: 1, error: null }),
+        method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'running', attempts: 1, error: null }),
       });
     }
     if (!job) { outcomes[platform] = { status: 'failed', error: 'Could not create publishing job.' }; continue; }
@@ -322,16 +356,14 @@ async function publishVideo(env: Env, user: User, videoId: string): Promise<any>
       } else {
         const result = await createInstagramContainer(env, user.id, video, script);
         await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
-          method: 'PATCH', headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify({ status: 'running', external_id: result.container_id, error: null }),
+          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'running', external_id: result.container_id, error: null }),
         });
         outcomes.instagram = { status: 'processing', container_id: result.container_id };
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Publishing failed.';
       await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
-        method: 'PATCH', headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+        method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
       }).catch(() => null);
       outcomes[platform] = { status: 'failed', error: message };
     }
@@ -340,20 +372,19 @@ async function publishVideo(env: Env, user: User, videoId: string): Promise<any>
 }
 
 async function getVideoFile(env: Env, user: User, videoId: string): Promise<Response> {
-  if (!env.MEDIA) return json({ error: 'R2 storage is not connected.' }, 409);
-  const rows = await db(env, 'videos?select=id,r2_key,script_id&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
+  const rows = await db(env, 'videos?select=id,storage_key,script_id&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
   const video = rows?.[0];
-  if (!video?.r2_key || !video.r2_key.startsWith('videos/' + user.id + '/')) return json({ error: 'Rendered video not found.' }, 404);
-  const object = await env.MEDIA.get(video.r2_key);
-  if (!object) return json({ error: 'Rendered video file is missing from R2.' }, 404);
-  return new Response(object.body, {
-    headers: {
-      'Content-Type': object.httpMetadata?.contentType || 'video/mp4',
-      'Content-Length': String(object.size),
-      'Content-Disposition': 'attachment; filename="rantloop-' + video.id + '.mp4"',
-      'Cache-Control': 'private, no-store',
-    },
+  if (!video?.storage_key || !video.storage_key.startsWith('videos/' + user.id + '/')) return json({ error: 'Rendered video not found.' }, 404);
+  const object = await b2Fetch(env, video.storage_key, 'GET');
+  if (!object.ok || !object.body) return json({ error: 'Rendered video file is missing from Backblaze B2.' }, 404);
+  const headers = new Headers({
+    'Content-Type': object.headers.get('Content-Type') || 'video/mp4',
+    'Content-Disposition': 'attachment; filename="rantloop-' + video.id + '.mp4"',
+    'Cache-Control': 'private, no-store',
   });
+  const size = object.headers.get('Content-Length');
+  if (size) headers.set('Content-Length', size);
+  return new Response(object.body, { headers });
 }
 
 async function sha256(value: string): Promise<string> {
@@ -461,6 +492,32 @@ async function generateTopic(env: Env, userId: string): Promise<string> {
   return topic;
 }
 
+async function cleanupExpiredMedia(env: Env): Promise<void> {
+  const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+  const videos = await db(env, 'videos?select=id,user_id,storage_key&status=eq.rendered&storage_key=not.is.null&created_at=lt.' +
+    encodeURIComponent(cutoff) + '&limit=50');
+  for (const video of videos || []) {
+    const key = String(video.storage_key || '');
+    if (!key.startsWith('videos/' + video.user_id + '/') || !key.endsWith('.mp4')) continue;
+    await b2Delete(env, key);
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'expired', storage_key: null, error: 'The stored MP4 expired after 14 days.' }),
+    });
+  }
+  const voiceovers = await db(env, 'voiceovers?select=id,user_id,storage_key&storage_key=not.is.null&created_at=lt.' +
+    encodeURIComponent(cutoff) + '&limit=50');
+  for (const voiceover of voiceovers || []) {
+    const key = String(voiceover.storage_key || '');
+    if (!key.startsWith('voiceovers/' + voiceover.user_id + '/') || !key.endsWith('.mp3')) continue;
+    await b2Delete(env, key);
+    await b2Delete(env, key.replace(/\\.mp3$/, '.captions.json'));
+    await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ storage_key: null }),
+    });
+  }
+}
+
 async function runScheduler(env: Env): Promise<void> {
   const settings = await db(env, 'automation_settings?select=user_id,daily_target,schedule_times&enabled=eq.true');
   const now = new Date();
@@ -518,7 +575,7 @@ function decodeBase64(value: string): Uint8Array {
 }
 
 async function createVoiceoverAndRender(env: Env, user: User, scriptId: string): Promise<any> {
-  if (!env.MEDIA) throw new Error('R2 storage is not connected yet. Add the MEDIA R2 bucket binding before generating voiceovers.');
+  
   const scripts = await db(env, 'scripts?select=id,user_id,title,narration&user_id=eq.' +
     encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(scriptId));
   const script = scripts?.[0];
@@ -590,12 +647,12 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     if (!segments.length) throw new Error('Fish Audio did not return caption timestamps. Try again.');
     const audioKey = 'voiceovers/' + user.id + '/' + voiceover.id + '.mp3';
     const captionsKey = 'voiceovers/' + user.id + '/' + voiceover.id + '.captions.json';
-    await env.MEDIA.put(audioKey, audio, { httpMetadata: { contentType: 'audio/mpeg' } });
-    await env.MEDIA.put(captionsKey, JSON.stringify(segments), { httpMetadata: { contentType: 'application/json' } });
+    await b2Put(env, audioKey, audio, 'audio/mpeg');
+    await b2Put(env, captionsKey, JSON.stringify(segments), 'application/json');
     const durationMs = Math.round(Math.max(...segments.map((s: any) => s.end)) * 1000);
     await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id), {
       method: 'PATCH', headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ r2_key: audioKey, duration_ms: durationMs, character_count: script.narration.length, status: 'succeeded', error: null }),
+      body: JSON.stringify({ storage_key: audioKey, duration_ms: durationMs, character_count: script.narration.length, status: 'succeeded', error: null }),
     });
     const videos = await db(env, 'videos', {
       method: 'POST', headers: { Prefer: 'return=representation' },
@@ -650,7 +707,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
 
 export default {
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(Promise.all([runScheduler(env), processInstagramContainers(env)]));
+    ctx.waitUntil(Promise.all([runScheduler(env), processInstagramContainers(env), cleanupExpiredMedia(env)]));
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -660,9 +717,9 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/health') {
         const names = ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_SECRET_KEY', 'CREDENTIAL_ENCRYPTION_KEY',
           'GITHUB_TOKEN', 'GITHUB_OWNER', 'GITHUB_REPO', 'RENDER_CALLBACK_SECRET',
-          'R2_ACCOUNT_ID', 'R2_BUCKET_NAME', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'];
+          'B2_ENDPOINT', 'B2_REGION', 'B2_BUCKET_NAME', 'B2_KEY_ID', 'B2_APPLICATION_KEY'];
         return json({ ok: true, service: 'rantloop-worker', time: new Date().toISOString(),
-          config: Object.fromEntries(names.map((name) => [name, Boolean((env as any)[name])])), r2_bound: Boolean(env.MEDIA) });
+          config: Object.fromEntries(names.map((name) => [name, Boolean((env as any)[name])])), b2_configured: names.slice(-5).every((name) => Boolean((env as any)[name])) });
       }
 
       if (url.pathname.startsWith('/api/')) {
@@ -727,7 +784,7 @@ export default {
         const job = jobs?.[0];
         if (!job) return json({ error: 'Render job not found.' }, 404);
         const expectedKey = 'videos/' + job.user_id + '/' + job.video_id + '.mp4';
-        const fileExists = Boolean(env.MEDIA && input.r2_key === expectedKey && await env.MEDIA.head(expectedKey));
+        const fileExists = Boolean(input.storage_key === expectedKey && await b2ObjectExists(env, expectedKey));
         const succeeded = input.status === 'succeeded' && fileExists;
         const status = succeeded ? 'succeeded' : 'failed';
         await db(env, 'render_jobs?id=eq.' + encodeURIComponent(job.id), {
@@ -736,8 +793,8 @@ export default {
         });
         await db(env, 'videos?id=eq.' + encodeURIComponent(job.video_id), {
           method: 'PATCH', headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify({ status: succeeded ? 'rendered' : 'failed', r2_key: succeeded ? expectedKey : null,
-            error: succeeded ? null : String(input.error || 'Render failed or output file was not found in R2.').slice(0, 500) }),
+          body: JSON.stringify({ status: succeeded ? 'rendered' : 'failed', storage_key: succeeded ? expectedKey : null,
+            error: succeeded ? null : String(input.error || 'Render failed or output file was not found in Backblaze B2.').slice(0, 500) }),
         });
         if (succeeded) {
           const scheduled = await db(env, 'scheduled_jobs?select=id&user_id=eq.' + encodeURIComponent(job.user_id) +
@@ -753,7 +810,7 @@ export default {
       return json({ error: 'not_found' }, 404);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unexpected server error.';
-      const status = /sign in|session is invalid/i.test(message) ? 401 : /not connected yet|R2 storage is not connected|Connect .* in Settings/i.test(message) ? 409 : 500;
+      const status = /sign in|session is invalid/i.test(message) ? 401 : /not configured yet|Backblaze B2 is not configured|Connect .* in Settings/i.test(message) ? 409 : 500;
       return json({ error: message }, status);
     }
   },
