@@ -60,3 +60,41 @@ The Worker will dispatch GitHub Actions. GitHub Actions downloads source assets 
 The dashboard includes Supabase authentication and database-backed lists/settings. The Worker currently exposes a health-check endpoint only. Gemini generation, Fish Audio voiceovers, R2 uploads, FFmpeg rendering, scheduled jobs and YouTube/Instagram publishing still need implementation and end-to-end tests. No placeholder success is shown.
 
 See PROJECT_STATUS.md.
+
+## Generation and rendering setup (new)
+
+The Worker now provides authenticated endpoints for encrypted provider credentials, Gemini script generation, Fish Audio timestamped voice generation, and render-job dispatch. The render workflow is `.github/workflows/render-video.yml`; it runs FFmpeg in GitHub Actions and writes the final MP4 to R2. Instagram and YouTube publishing are not implemented or enabled.
+
+### Required Worker configuration
+
+Set these as Worker runtime variables/secrets (never as Vite build variables):
+
+- `SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_SECRET_KEY` (secret key; server-side only)
+- `CREDENTIAL_ENCRYPTION_KEY` (secret; base64-encoded 32 random bytes)
+- `GITHUB_TOKEN` (secret with Actions: write for this repository)
+- `GITHUB_OWNER=rantloopstudio`
+- `GITHUB_REPO=rantloop`
+- `GITHUB_WORKFLOW=render-video.yml`
+- `GITHUB_BRANCH=main`
+- `RENDER_CALLBACK_SECRET` (secret shared with the render workflow)
+
+Create a private Cloudflare R2 bucket named `rantloop-media` and add a Worker R2 binding named `MEDIA` pointing to it. Add the same bucket's R2 S3 credentials to GitHub Actions secrets. The Worker code currently checks for this binding at runtime; voiceover generation will return a clear setup error until it is attached.
+
+### Required GitHub Actions secrets
+
+- `SUPABASE_URL`
+- `SUPABASE_SECRET_KEY`
+- `R2_ACCOUNT_ID`
+- `R2_BUCKET_NAME=rantloop-media`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `RENDER_CALLBACK_URL=https://rantloop.rantloopstudio.workers.dev/api/render/callback`
+- `RENDER_CALLBACK_SECRET` (same value as the Worker secret)
+
+The dashboard Settings page accepts the Gemini API key, Fish Audio API key, and Fish Audio voice/model ID. The Worker encrypts each value with AES-256-GCM before storing it in `provider_credentials`. The Fish Audio timestamp stream supplies the word timing data used for captions.
+
+### Asset requirement
+
+The render workflow requires at least one enabled footage asset in `footage_assets` and its matching source object in R2. Music is optional. The dashboard's asset-upload flow is not connected yet, so don't expect the Upload buttons to work yet; asset upload is the next integration step.
