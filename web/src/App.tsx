@@ -10,7 +10,7 @@ import {
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const workerUrl = (import.meta.env.VITE_WORKER_URL as string | undefined)?.replace(/\/$/, '');
+const workerUrl = ((import.meta.env.VITE_WORKER_URL as string | undefined) || '').replace(/\/$/, '');
 
 type Page = 'Overview' | 'Generate' | 'Video Library' | 'Scripts' | 'Footage Library' | 'Music Library' | 'Publishing History' | 'Settings';
 type Row = Record<string, any>;
@@ -170,7 +170,6 @@ function Generate({ user, notify }: { user: User; notify: (s:string)=>void }) {
   async function createDraft(e:FormEvent) {
     e.preventDefault();
     if (!topic.trim()) return;
-    if (!workerUrl) { notify('Add VITE_WORKER_URL after the Worker API is deployed.'); return; }
     setBusy(true);
     try {
       const { data } = await supabase!.auth.getSession();
