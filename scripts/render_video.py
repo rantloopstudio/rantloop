@@ -25,7 +25,6 @@ def request_json(method, path, body=None):
         method=method,
         headers={
             "apikey": DB_KEY,
-            "Authorization": "Bearer " + DB_KEY,
             "Content-Type": "application/json",
             "Prefer": "return=minimal",
         },
