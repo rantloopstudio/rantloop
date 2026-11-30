@@ -16,6 +16,8 @@ Last updated: 2026-11-30
 - Automatic 14-day cleanup for rendered MP4s and voiceover/caption files; source gameplay/music assets remain until manually deleted.
 - Dashboard asset management, audio mix settings, script preview, video download and publishing history.
 
+- The storage-key migration has been applied and the live schema was checked.
+
 ## Still required from the account owner
 
 - Create the private Backblaze B2 bucket `rantloop-media`.
@@ -27,7 +29,6 @@ Last updated: 2026-11-30
 - Upload at least one enabled Roblox gameplay clip (max 40 MB). Music is optional.
 - Add YouTube OAuth refresh-token JSON and Instagram professional-account Page-token JSON if publishing is desired.
 
-- The storage-key migration has been applied and the live schema was checked.
 
 ## Not yet verified
 
