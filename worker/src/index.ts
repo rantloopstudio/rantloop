@@ -421,14 +421,13 @@ async function groqRequest(apiKey: string, payload: any, label: string): Promise
 }
 
 async function researchTopic(apiKey: string, topic: string): Promise<string> {
-  // Compound Mini uses Groq's dedicated web-search system, avoiding the slower
-  // interactive browser-search agent that can exceed the Worker request window.
+  // GPT-OSS 20B supports Groq browser search and is the faster research pass.
   const result = await groqRequest(apiKey, {
-    model: 'groq/compound-mini',
+    model: 'openai/gpt-oss-20b',
     messages: [
       {
         role: 'system',
-        content: 'You research topics for a short-form internet-culture commentary channel. Use current web search. Find the actual sequence of events, relevant memes and recurring jokes, public reactions, and why people are discussing it. Prefer recent reputable reporting and primary posts. Separate verified facts from speculation, jokes, and opinions. Never invent quotes, posts, statistics, or sources. Return a concise brief with dates and source URLs where available.',
+        content: 'You research topics for a short-form internet-culture commentary channel. Use browser search to find current information. Identify the actual sequence of events, relevant memes and recurring jokes, public reactions, and why people are discussing it. Prefer recent reputable reporting and primary posts. Separate verified facts from speculation, jokes, and opinions. Never invent quotes, posts, statistics, or sources. Return a concise brief with dates and source URLs where available.',
       },
       {
         role: 'user',
@@ -436,6 +435,9 @@ async function researchTopic(apiKey: string, topic: string): Promise<string> {
           '\nGive the key context, what people are reacting to, relevant memes or jokes, and a few useful source URLs. Keep it concise and prioritize recent material.',
       },
     ],
+    tools: [{ type: 'browser_search' }],
+    tool_choice: 'required',
+    reasoning_effort: 'low',
     max_completion_tokens: 1400,
   }, 'Topic research');
   const content = result?.choices?.[0]?.message?.content;
