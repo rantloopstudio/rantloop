@@ -739,6 +739,14 @@ export default {
           body: JSON.stringify({ status: succeeded ? 'rendered' : 'failed', r2_key: succeeded ? expectedKey : null,
             error: succeeded ? null : String(input.error || 'Render failed or output file was not found in R2.').slice(0, 500) }),
         });
+        if (succeeded) {
+          const scheduled = await db(env, 'scheduled_jobs?select=id&user_id=eq.' + encodeURIComponent(job.user_id) +
+            '&video_id=eq.' + encodeURIComponent(job.video_id) + '&status=eq.done');
+          const settings = await db(env, 'automation_settings?select=auto_publish&user_id=eq.' + encodeURIComponent(job.user_id));
+          if (scheduled?.length && settings?.[0]?.auto_publish === true) {
+            await publishVideo(env, { id: job.user_id }, job.video_id).catch(() => null);
+          }
+        }
         return json({ ok: true, status });
       }
 
