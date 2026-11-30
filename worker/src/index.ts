@@ -90,13 +90,21 @@ async function uploadAsset(request: Request, env: Env, user: User, url: URL): Pr
     ? ['video/mp4', 'video/webm', 'video/quicktime']
     : ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/ogg'];
   if (!allowed.includes(contentType)) return json({ error: 'Unsupported file type: ' + contentType }, 415);
-  const length = Number(request.headers.get('Content-Length') || 0);
-  if (!length || length > 90 * 1024 * 1024) return json({ error: 'Upload must be between 1 byte and 90 MB.' }, 413);
+  const lengthHeader = request.headers.get('Content-Length');
+  if (lengthHeader && Number(lengthHeader) > 90 * 1024 * 1024) return json({ error: 'Upload must be under 90 MB.' }, 413);
   if (!request.body) return json({ error: 'Upload body is empty.' }, 400);
   const originalName = (url.searchParams.get('name') || 'upload').slice(0, 180);
   const safeName = originalName.normalize('NFKC').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '').slice(-100) || 'upload';
   const key = 'assets/' + user.id + '/' + kind + '/' + crypto.randomUUID() + '-' + safeName;
-  await env.MEDIA.put(key, request.body, { httpMetadata: { contentType } });
+  let uploadedBytes = 0;
+  const limitedBody = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      uploadedBytes += chunk.byteLength;
+      if (uploadedBytes > 90 * 1024 * 1024) throw new Error('Upload must be under 90 MB.');
+      controller.enqueue(chunk);
+    },
+  }));
+  await env.MEDIA.put(key, limitedBody, { httpMetadata: { contentType } });
   try {
     const rows = await db(env, kind, {
       method: 'POST',
@@ -284,6 +292,7 @@ async function publishVideo(env: Env, user: User, videoId: string): Promise<any>
       encodeURIComponent(user.id) + '&video_id=eq.' + encodeURIComponent(video.id) + '&platform=eq.' + platform);
     let job = existing?.[0];
     if (job?.status === 'succeeded') { outcomes[platform] = { status: 'succeeded', external_id: job.external_id }; continue; }
+    if (job?.status === 'running' && job.external_id) { outcomes[platform] = { status: 'processing', external_id: job.external_id }; continue; }
     if (!job) {
       const created = await db(env, 'publishing_jobs?on_conflict=video_id,platform', {
         method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
