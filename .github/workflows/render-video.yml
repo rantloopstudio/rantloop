@@ -1,0 +1,53 @@
+name: Render RantLoop video
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Render job UUID
+        required: true
+        type: string
+      video_id:
+        description: Video UUID
+        required: true
+        type: string
+      user_id:
+        description: Owner UUID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rantloop-render-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg and AWS CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg awscli
+      - name: Render vertical video
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          VIDEO_ID: ${{ inputs.video_id }}
+          USER_ID: ${{ inputs.user_id }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          RENDER_CALLBACK_URL: ${{ secrets.RENDER_CALLBACK_URL }}
+          RENDER_CALLBACK_SECRET: ${{ secrets.RENDER_CALLBACK_SECRET }}
+        run: python scripts/render_video.py
