@@ -113,6 +113,8 @@ def main():
     if not video_rows:
         raise RuntimeError("Video record was not found.")
     video = video_rows[0]
+    request_json("PATCH", "render_jobs?id=eq." + urllib.parse.quote(JOB_ID), {"status": "running", "attempts": 1, "error": None})
+    request_json("PATCH", "videos?id=eq." + urllib.parse.quote(VIDEO_ID), {"status": "rendering", "error": None})
     voice_rows = request_json("GET", "voiceovers?select=id,r2_key&user_id=eq."
                               + urllib.parse.quote(USER_ID) + "&id=eq." + urllib.parse.quote(video["voiceover_id"]))
     if not voice_rows or not voice_rows[0].get("r2_key"):
