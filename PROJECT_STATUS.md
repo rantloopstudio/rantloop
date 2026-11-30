@@ -28,18 +28,21 @@ Last updated: 2026-11-30
 - Fish Audio timestamped TTS integration, writing MP3 audio and word-alignment JSON to the optional MEDIA R2 binding.
 - Render job creation and GitHub Actions workflow dispatch with a shared-secret callback.
 - FFmpeg workflow for 9:16 gameplay video, narration, optional low-volume music, word-timed captions, and MP4 upload to R2.
-- Dashboard provider credential inputs and a two-step script → voiceover/render flow.
+- Dashboard provider credential inputs, asset upload/manage actions, video downloads, and script → voiceover/render flow.
+- YouTube Shorts and Instagram Reels publishing endpoints with independent job records; Instagram container processing is polled by the cron trigger.
+- Five-minute Asia/Kolkata scheduler for up to five daily script/voiceover/render jobs when automation is enabled.
 - Worker TypeScript validation workflow.
 
 ## Still required before end-to-end use
 
-- Create the private R2 bucket `rantloop-media` and attach the Worker R2 binding named `MEDIA`.
+- Create the private R2 bucket `rantloop-media`, add the Wrangler `MEDIA` binding, and configure scoped R2 S3 credentials in the Worker and GitHub Actions.
 - Add the documented Worker runtime variables/secrets and GitHub Actions secrets.
 - Upload at least one Roblox gameplay clip to R2 and create its `footage_assets` row. Dashboard asset upload is not connected yet; music is optional.
 - Worker TypeScript check and web production build both pass in GitHub Actions.
 - Cloudflare deployment and one real script → Fish Audio → FFmpeg test are still unverified.
-- YouTube and Instagram publishing OAuth/API flows remain unimplemented and disabled.
-- Cron scheduler and retry/reconciliation logic remain unimplemented.
+- Add and verify the user's own YouTube OAuth refresh-token JSON and Instagram Page access-token JSON.
+- Run a real end-to-end render and one manual publish to each platform; no live external API publish has been tested yet.
+- The scheduler generates/renders; automatic publishing is intentionally not enabled.
 
 ## Important
 
