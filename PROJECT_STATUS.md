@@ -22,13 +22,23 @@ Last updated: 2026-11-30
 - Runtime Worker variables/secrets: configure server-side Supabase and GitHub credentials in Worker Settings → Variables and Secrets.
 - Confirm the deployment reports a Worker script as well as static assets. It must not be static-assets-only.
 
-## Remaining implementation
+## Implemented in the current development pass
 
-- Worker API routes for Gemini script generation, Fish Audio voiceovers, credential encryption, R2 uploads, GitHub Actions dispatch and render callbacks.
-- FFmpeg workflow with narration timing, captions, music mix and final MP4 upload.
-- YouTube and Instagram publishing OAuth/API flows.
-- Cron scheduler and idempotent job/retry handling.
-- Production build and end-to-end tests.
+- Authenticated Worker endpoints for encrypted provider credentials and Gemini script generation.
+- Fish Audio timestamped TTS integration, writing MP3 audio and word-alignment JSON to the optional MEDIA R2 binding.
+- Render job creation and GitHub Actions workflow dispatch with a shared-secret callback.
+- FFmpeg workflow for 9:16 gameplay video, narration, optional low-volume music, word-timed captions, and MP4 upload to R2.
+- Dashboard provider credential inputs and a two-step script → voiceover/render flow.
+- Worker TypeScript validation workflow.
+
+## Still required before end-to-end use
+
+- Create the private R2 bucket `rantloop-media` and attach the Worker R2 binding named `MEDIA`.
+- Add the documented Worker runtime variables/secrets and GitHub Actions secrets.
+- Upload at least one Roblox gameplay clip to R2 and create its `footage_assets` row. Dashboard asset upload is not connected yet; music is optional.
+- Verify Worker TypeScript and web build checks, then run one real script → Fish Audio → FFmpeg test.
+- YouTube and Instagram publishing OAuth/API flows remain unimplemented and disabled.
+- Cron scheduler and retry/reconciliation logic remain unimplemented.
 
 ## Important
 
