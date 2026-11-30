@@ -18,7 +18,7 @@
 .credential-copy b { font-size: 13px; }
 .credential-copy span, .credential-copy small { color: var(--muted, #a1a1aa); font-size: 12px; }
 .credential-input { display: flex; gap: 8px; }
-.credential-input input { min-width: 0; flex: 1; border: 1px solid var(--border, #2b2b2b); border-radius: 9px; background: var(--surface-2, #171717); color: inherit; padding: 10px 12px; font: inherit; font-size: 12px; }
+.credential-input input, .credential-input textarea { min-width: 0; flex: 1; border: 1px solid var(--border, #2b2b2b); border-radius: 9px; background: var(--surface-2, #171717); color: inherit; padding: 10px 12px; font: inherit; font-size: 12px; }
 @media (max-width: 720px) { .credential-row { grid-template-columns: 1fr; gap: 10px; } }
 
 
