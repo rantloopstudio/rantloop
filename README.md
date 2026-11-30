@@ -1,6 +1,6 @@
 # RantLoop
 
-Cloud-based Roblox rant/storytime video production. The app turns an idea into an original script, generates timestamped narration, renders a vertical MP4 over gameplay, and can publish that finished file to YouTube Shorts and Instagram Reels.
+Cloud-based internet-culture rant/storytime production. ChatGPT prepares original scripts and saves them to Supabase; RantLoop imports those drafts, generates timestamped narration, renders a vertical MP4 over gameplay, and can publish the finished file to YouTube Shorts and Instagram Reels.
 
 ## Stack
 
@@ -8,7 +8,7 @@ Cloud-based Roblox rant/storytime video production. The app turns an idea into a
 - Cloudflare Worker for authenticated API routes and scheduled tasks
 - Supabase Auth + Postgres
 - Backblaze B2 private object storage (S3-compatible API)
-- Gemini Interactions API for scripts and scheduled topic ideas
+- ChatGPT scheduled task for researched scripts, saved directly to the existing Supabase `scripts` table
 - Fish Audio timestamped TTS
 - GitHub Actions + FFmpeg for rendering
 - YouTube Data API and Instagram Graph API for optional publishing
@@ -79,16 +79,14 @@ The Worker proxies authenticated browser asset uploads to B2 and limits each upl
 - `RENDER_CALLBACK_URL=https://rantloop.rantloopstudio.workers.dev/api/render/callback`
 - `RENDER_CALLBACK_SECRET` (same value as the Worker secret)
 
-## Connect AI providers
+## Connect production services
 
-Open **Settings → AI provider credentials** and save:
-- Gemini API key
+Open **Settings → Connected services** and save:
 - Fish Audio API key
 - Fish Audio voice/model ID
+- Optional YouTube and Instagram publishing credentials
 
-The Worker encrypts all credentials with AES-256-GCM before saving them to `provider_credentials`. Secret values are never returned to the browser.
-
-Gemini uses the Interactions API for scripts. Fish Audio uses its timestamped stream endpoint. Word-alignment snapshots are replaced per text chunk before a global caption timeline is assembled.
+The Worker encrypts service credentials with AES-256-GCM before saving them to `provider_credentials`. Secret values are never returned to the browser. Fish Audio uses its timestamped stream endpoint; word-alignment snapshots are combined into a global caption timeline.
 
 ## Upload assets
 
@@ -98,13 +96,14 @@ At least one enabled gameplay clip is required for a render. Music is optional.
 
 ## Generation and rendering
 
-1. Generate a script in the dashboard.
-2. Review the script and choose **Generate voiceover + render**.
-3. Fish Audio generates MP3 narration and timestamp data; both are saved to B2.
-4. The Worker creates a render job and dispatches `.github/workflows/render-video.yml`.
-5. GitHub Actions downloads source assets from B2, runs FFmpeg and uploads a 1080×1920 MP4 to B2.
-6. The Worker verifies the expected output key exists before marking the video rendered.
-7. Download the MP4 from Video Library.
+1. The daily ChatGPT task researches current internet-culture topics and inserts up to three original drafts into `public.scripts` in Supabase.
+2. RantLoop's **Script Inbox** reads those rows directly from Supabase for the signed-in user.
+3. Review a draft and choose **Voiceover + render**.
+4. Fish Audio generates MP3 narration and timestamp data; both are saved to B2.
+5. The Worker creates a render job and dispatches `.github/workflows/render-video.yml`.
+6. GitHub Actions downloads source assets from B2, runs FFmpeg and uploads a 1080×1920 MP4 to B2.
+7. The Worker verifies the expected output key exists before marking the video rendered.
+8. Download the MP4 from Video Library.
 
 The renderer uses the workspace voice/music volume settings. Video binaries are not stored in GitHub.
 
@@ -115,9 +114,9 @@ The renderer uses the workspace voice/music volume settings. Video binaries are 
 - Original gameplay and music assets remain until you manually delete them.
 - The Supabase database retains script and publishing history after the MP4 expires.
 
-## Scheduled production
+## Scheduled script delivery
 
-The Worker cron runs every five minutes. When **Enable automatic production** is switched on in Settings, RantLoop checks the configured schedule in `Asia/Kolkata`, up to the daily target (maximum five). Each due slot is unique per user/date/index. The scheduler creates a fresh Roblox topic, generates a script and starts voiceover/rendering. A separate **Automatically publish scheduled videos** setting is off by default; when explicitly enabled, a successful scheduled render is sent to the connected YouTube and Instagram accounts. Manual publishing remains available for any rendered video.
+A ChatGPT scheduled task prepares three researched internet-culture scripts per run and inserts them as drafts into the existing Supabase `public.scripts` table. The Worker no longer researches or generates scripts and does not run automatic production. New drafts appear in **Script Inbox** after its next fetch or a manual sync. Voiceover, rendering and publishing are started manually from the app.
 
 ## Social publishing
 
@@ -161,5 +160,5 @@ These checks verify code/build integrity only. A real end-to-end render and live
 ## Current limitations
 
 - Backblaze B2 bucket and scoped application-key credentials must be added by the account owner.
-- Real Gemini → Fish Audio → FFmpeg → Backblaze B2 rendering has not yet been verified against the user's live keys and bucket.
+- Real ChatGPT script import → Fish Audio → FFmpeg → Backblaze B2 rendering has not yet been verified end-to-end.
 - Live YouTube and Instagram publishing has not yet been tested against the account owner's developer apps.
