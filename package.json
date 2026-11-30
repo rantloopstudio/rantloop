@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "build": "npm --prefix web install --no-audit --no-fund && npm --prefix web run build",
+    "build": "npm --prefix web install --no-audit --no-fund && npm --prefix worker install --no-audit --no-fund && npm --prefix web run build",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
