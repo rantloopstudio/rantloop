@@ -810,7 +810,7 @@ export default {
       return json({ error: 'not_found' }, 404);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unexpected server error.';
-      const status = /sign in|session is invalid/i.test(message) ? 401 : /not configured yet|Backblaze B2 is not configured|Connect .* in Settings/i.test(message) ? 409 : 500;
+      const status = /sign in|session is invalid/i.test(message) ? 401 : /Server configuration missing: B2_|not configured yet|Backblaze B2 is not configured|Connect .* in Settings/i.test(message) ? 409 : 500;
       return json({ error: message }, status);
     }
   },
