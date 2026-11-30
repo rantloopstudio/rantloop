@@ -5,36 +5,39 @@ Last updated: 2026-11-30
 ## Implemented
 
 - React/Vite dashboard with Supabase email/password authentication.
-- Supabase schema and RLS for 12 workspace tables, plus an applied `auto_publish` opt-in setting migration.
+- Supabase schema and RLS for workspace tables, plus the applied auto-publish opt-in setting migration.
 - Authenticated Worker APIs for Gemini structured script generation, encrypted provider credentials, Fish Audio timestamped voiceovers, asset upload/manage, video download, rendering dispatch, callbacks and publishing.
 - AES-256-GCM encryption for provider credentials; the credential table has no client policies.
+- Backblaze B2 private object storage using the S3-compatible API and AWS Signature V4 signing.
 - Cloudflare Worker cron every five minutes, using Asia/Kolkata schedule times, to create up to five scheduled script/voiceover/render jobs per day when enabled.
 - Optional auto-publishing for scheduled renders, disabled by default. Manual publish action is available for rendered videos.
 - Independent YouTube Shorts and Instagram Reels jobs; Instagram container processing is polled by the cron.
-- GitHub Actions render workflow: FFmpeg produces a 1080×1920 MP4 with gameplay, narration, optional music and timestamped captions, then uploads to R2.
+- GitHub Actions render workflow: FFmpeg produces a 1080×1920 MP4 with gameplay, narration, optional music and timestamped captions, then uploads to Backblaze B2.
+- Automatic 14-day cleanup for rendered MP4s and voiceover/caption files; source gameplay/music assets remain until manually deleted.
 - Dashboard asset management, audio mix settings, script preview, video download and publishing history.
-- GitHub Actions checks for web build, Worker TypeScript, Python syntax, and Wrangler bundling.
 
 ## Still required from the account owner
 
-- Create the private R2 bucket `rantloop-media`.
-- Add the `MEDIA` R2 binding in `wrangler.jsonc` after the bucket exists, then deploy.
-- Add the R2 S3 API credentials as Worker runtime secrets and GitHub Actions secrets.
-- Confirm the existing Worker runtime variables/secrets are configured, including the Supabase secret key, encryption key, GitHub Actions token and callback secret.
+- Create the private Backblaze B2 bucket `rantloop-media`.
+- Create a bucket-scoped read/write application key.
+- Add `B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET_NAME`, `B2_KEY_ID`, and `B2_APPLICATION_KEY` to Cloudflare Worker settings.
+- Add the same B2 values as GitHub Actions repository secrets.
+- Apply the new storage-key migration to Supabase.
+- Confirm existing Worker runtime variables/secrets are configured, including Supabase keys, credential encryption key, GitHub Actions token and callback secret.
 - Add valid Gemini and Fish Audio credentials in Settings.
-- Upload at least one enabled Roblox gameplay clip. Music is optional.
+- Upload at least one enabled Roblox gameplay clip (max 40 MB). Music is optional.
 - Add YouTube OAuth refresh-token JSON and Instagram professional-account Page-token JSON if publishing is desired.
-- Run a real Gemini → Fish Audio → FFmpeg → R2 test and a live publish test on each connected platform.
 
 ## Not yet verified
 
-- Cloudflare production deployment after the latest code changes.
-- Real R2 upload/download, render callback and final MP4.
+- Cloudflare production deployment after the Backblaze B2 changes.
+- Real B2 upload/download, render callback and final MP4.
 - Live YouTube or Instagram publishing against the account owner's credentials.
 
 ## Important
 
-- R2 binding is intentionally omitted from Wrangler until the bucket exists, to avoid breaking deployments before setup.
+- No Cloudflare R2 binding or R2 API token is needed.
+- Rendered videos and voiceover files expire after 14 days; raw gameplay/music assets are not automatically deleted.
 - YouTube privacy defaults to private; set it to public explicitly in the saved YouTube JSON only when intended.
 - Auto-publish is off by default and applies only to scheduled videos.
 - No external service success is claimed until an end-to-end run confirms it.
