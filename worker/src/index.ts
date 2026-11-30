@@ -104,17 +104,32 @@ async function generateScript(env: Env, user: User, input: any): Promise<any> {
     'Return ONLY valid JSON with keys: title, hook, narration, closing_line, caption_text.',
     'caption_text must equal narration. narration should be a complete spoken script, with a clear ending.',
   ].join('\n');
-  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0.9 },
+      model: 'gemini-3.8-flash',
+      input: prompt,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            hook: { type: 'string' },
+            narration: { type: 'string' },
+            closing_line: { type: 'string' },
+            caption_text: { type: 'string' },
+          },
+          required: ['title', 'hook', 'narration', 'closing_line', 'caption_text'],
+        },
+      },
     }),
   });
   const result: any = await response.json();
   if (!response.ok) throw new Error(result?.error?.message || 'Gemini script generation failed (' + response.status + ').');
-  const text = result?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('');
+  const text = result?.steps?.find((step: any) => step.type === 'model_output')?.content?.map((part: any) => part.text || '').join('');
   const parsed = parseJsonText(text || '');
   for (const field of ['title', 'hook', 'narration', 'closing_line']) {
     if (typeof parsed[field] !== 'string' || !parsed[field].trim()) throw new Error('Gemini returned an incomplete script. Please retry.');
