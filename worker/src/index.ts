@@ -530,6 +530,8 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     body: JSON.stringify({ user_id: user.id, script_id: scriptId, provider: 'fish_audio', provider_voice_id: voiceId, status: 'running', attempts: 1 }),
   });
   const voiceover = voiceovers[0];
+  let createdVideoId: string | null = null;
+  let createdJobId: string | null = null;
   try {
     const response = await fetch('https://api.fish.audio/v1/tts/stream/with-timestamp', {
       method: 'POST',
@@ -586,12 +588,14 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
       body: JSON.stringify({ user_id: user.id, script_id: scriptId, voiceover_id: voiceover.id, status: 'queued' }),
     });
     const video = videos[0];
+    createdVideoId = video.id;
     const idempotencyKey = await sha256(video.id + ':render:v1');
     const jobs = await db(env, 'render_jobs', {
       method: 'POST', headers: { Prefer: 'return=representation' },
       body: JSON.stringify({ user_id: user.id, video_id: video.id, idempotency_key: idempotencyKey, status: 'queued' }),
     });
     const job = jobs[0];
+    createdJobId = job.id;
     const owner = required(env.GITHUB_OWNER, 'GITHUB_OWNER');
     const repository = required(env.GITHUB_REPO, 'GITHUB_REPO');
     const workflow = env.GITHUB_WORKFLOW || 'render-video.yml';
@@ -611,10 +615,19 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     await db(env, 'render_jobs?id=eq.' + encodeURIComponent(job.id), {
       method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'dispatched', attempts: 1 }),
     });
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'rendering', error: null }),
+    });
     return { video_id: video.id, render_job_id: job.id, status: 'dispatched' };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Voiceover generation failed.';
     await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+    }).catch(() => null);
+    if (createdJobId) await db(env, 'render_jobs?id=eq.' + encodeURIComponent(createdJobId), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+    }).catch(() => null);
+    if (createdVideoId) await db(env, 'videos?id=eq.' + encodeURIComponent(createdVideoId), {
       method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
     }).catch(() => null);
     throw error;
@@ -698,7 +711,9 @@ export default {
         const jobs = await db(env, 'render_jobs?select=id,video_id,user_id&id=eq.' + encodeURIComponent(input.job_id));
         const job = jobs?.[0];
         if (!job) return json({ error: 'Render job not found.' }, 404);
-        const succeeded = input.status === 'succeeded' && typeof input.r2_key === 'string';
+        const expectedKey = 'videos/' + job.user_id + '/' + job.video_id + '.mp4';
+        const fileExists = Boolean(env.MEDIA && input.r2_key === expectedKey && await env.MEDIA.head(expectedKey));
+        const succeeded = input.status === 'succeeded' && fileExists;
         const status = succeeded ? 'succeeded' : 'failed';
         await db(env, 'render_jobs?id=eq.' + encodeURIComponent(job.id), {
           method: 'PATCH', headers: { Prefer: 'return=minimal' },
@@ -706,8 +721,8 @@ export default {
         });
         await db(env, 'videos?id=eq.' + encodeURIComponent(job.video_id), {
           method: 'PATCH', headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify({ status: succeeded ? 'rendered' : 'failed', r2_key: succeeded ? input.r2_key : null,
-            error: succeeded ? null : String(input.error || 'Render failed').slice(0, 500) }),
+          body: JSON.stringify({ status: succeeded ? 'rendered' : 'failed', r2_key: succeeded ? expectedKey : null,
+            error: succeeded ? null : String(input.error || 'Render failed or output file was not found in R2.').slice(0, 500) }),
         });
         return json({ ok: true, status });
       }
