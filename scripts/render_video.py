@@ -10,8 +10,8 @@ from pathlib import Path
 
 API = os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1/"
 DB_KEY = os.environ["SUPABASE_SECRET_KEY"]
-BUCKET = os.environ["R2_BUCKET_NAME"]
-ENDPOINT = "https://" + os.environ["R2_ACCOUNT_ID"] + ".r2.cloudflarestorage.com"
+BUCKET = os.environ["B2_BUCKET_NAME"]
+ENDPOINT = os.environ["B2_ENDPOINT"]
 JOB_ID = os.environ["JOB_ID"]
 VIDEO_ID = os.environ["VIDEO_ID"]
 USER_ID = os.environ["USER_ID"]
@@ -89,10 +89,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     destination.write_text("".join(lines), encoding="utf-8")
 
 
-def callback(status, r2_key=None, error=None):
+def callback(status, storage_key=None, error=None):
     payload = {"job_id": JOB_ID, "status": status}
-    if r2_key:
-        payload["r2_key"] = r2_key
+    if storage_key:
+        payload["storage_key"] = storage_key
     if error:
         payload["error"] = str(error)[:500]
     req = urllib.request.Request(
@@ -115,11 +115,11 @@ def main():
     video = video_rows[0]
     request_json("PATCH", "render_jobs?id=eq." + urllib.parse.quote(JOB_ID), {"status": "running", "attempts": 1, "error": None})
     request_json("PATCH", "videos?id=eq." + urllib.parse.quote(VIDEO_ID), {"status": "rendering", "error": None})
-    voice_rows = request_json("GET", "voiceovers?select=id,r2_key&user_id=eq."
+    voice_rows = request_json("GET", "voiceovers?select=id,storage_key&user_id=eq."
                               + urllib.parse.quote(USER_ID) + "&id=eq." + urllib.parse.quote(video["voiceover_id"]))
-    if not voice_rows or not voice_rows[0].get("r2_key"):
+    if not voice_rows or not voice_rows[0].get("storage_key"):
         raise RuntimeError("Voiceover audio is missing.")
-    voice_key = voice_rows[0]["r2_key"]
+    voice_key = voice_rows[0]["storage_key"]
     captions_key = voice_key.rsplit(".", 1)[0] + ".captions.json"
 
     settings_rows = request_json("GET", "automation_settings?select=voice_volume_db,music_volume_db&user_id=eq."
@@ -128,13 +128,13 @@ def main():
     voice_volume = float(settings.get("voice_volume_db") or 0)
     music_volume = float(settings.get("music_volume_db") if settings.get("music_volume_db") is not None else -18)
 
-    footage_rows = request_json("GET", "footage_assets?select=id,r2_key,use_count&user_id=eq."
+    footage_rows = request_json("GET", "footage_assets?select=id,storage_key,use_count&user_id=eq."
                                  + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
     if not footage_rows:
-        raise RuntimeError("Upload at least one Roblox gameplay clip to your R2 footage library before rendering.")
+        raise RuntimeError("Upload at least one Roblox gameplay clip to your Backblaze B2 footage library before rendering.")
     footage = footage_rows[0]
 
-    music_rows = request_json("GET", "music_assets?select=id,r2_key,use_count&user_id=eq."
+    music_rows = request_json("GET", "music_assets?select=id,storage_key,use_count&user_id=eq."
                                + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
     music = music_rows[0] if music_rows else None
 
@@ -147,7 +147,7 @@ def main():
         output = work / "final.mp4"
         download(voice_key, voice)
         download(captions_key, captions_file)
-        download(footage["r2_key"], footage_file)
+        download(footage["storage_key"], footage_file)
         segments = json.loads(captions_file.read_text(encoding="utf-8"))
         if not segments:
             raise RuntimeError("No word timestamps were returned for this voiceover.")
@@ -161,7 +161,7 @@ def main():
         command = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(footage_file), "-i", str(voice)]
         if music:
             music_file = work / "music.mp3"
-            download(music["r2_key"], music_file)
+            download(music["storage_key"], music_file)
             command += ["-stream_loop", "-1", "-i", str(music_file)]
         video_filter = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,ass=" + str(ass_file)
         command += ["-t", str(duration), "-vf", video_filter, "-map", "0:v:0"]
