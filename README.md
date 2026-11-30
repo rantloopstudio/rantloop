@@ -54,7 +54,7 @@ Never expose Supabase secret keys, provider keys, GitHub tokens, Backblaze appli
 
 Project ref: `aqiowelglbjdowznszdf` (`RobloxRant`). The schema migration is in `supabase/migrations/0001_init.sql`. User-owned tables have RLS; provider credentials have no client policies and are accessed only by the Worker.
 
-Apply the new migration `20261130150000_switch_r2_to_backblaze_b2.sql` to rename the old provider-specific file-key columns to `storage_key` and permit the `expired` video status.
+The migration `20261130150017_switch_storage_to_backblaze_b2.sql` renames the old provider-specific file-key columns to `storage_key` and permits the `expired` video status. It has already been applied to the connected Supabase project.
 
 ## Backblaze B2 setup
 
