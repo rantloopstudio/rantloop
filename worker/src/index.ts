@@ -35,7 +35,6 @@ async function db(env: Env, path: string, init: RequestInit = {}): Promise<any> 
     ...init,
     headers: {
       apikey: key,
-      Authorization: 'Bearer ' + key,
       'Content-Type': 'application/json',
       ...(init.headers || {}),
     },
