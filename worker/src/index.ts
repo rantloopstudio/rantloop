@@ -222,6 +222,86 @@ async function generateScript(env: Env, user: User, input: any): Promise<any> {
   return rows[0];
 }
 
+async function generateTopic(env: Env, userId: string): Promise<string> {
+  const apiKey = await readCredential(env, userId, 'gemini');
+  const recent = await db(env, 'scripts?select=topic&user_id=eq.' + encodeURIComponent(userId) + '&order=created_at.desc&limit=25');
+  const prompt = [
+    'Create one fresh, specific, relatable Roblox rant/storytime idea for a 25–45 second short video.',
+    'Return only JSON with one string field named topic.',
+    'Avoid repeating these recent topics: ' + (recent || []).map((row: any) => row.topic).join(' | '),
+    'Prefer funny everyday Roblox experiences, friend-group situations, game mechanics, trading misunderstandings, obbies, updates, or chaotic server moments.',
+    'Do not use dangerous challenges, bullying, slurs, sexual content, real-person targeting, or instructions for rule-breaking.',
+  ].join('\n');
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({
+      model: 'gemini-3.8-flash',
+      input: prompt,
+      response_format: {
+        type: 'text', mime_type: 'application/json',
+        schema: { type: 'object', properties: { topic: { type: 'string' } }, required: ['topic'] },
+      },
+    }),
+  });
+  const result: any = await response.json();
+  if (!response.ok) throw new Error(result?.error?.message || 'Gemini topic generation failed (' + response.status + ').');
+  const output = result?.steps?.find((step: any) => step.type === 'model_output')?.content?.map((part: any) => part.text || '').join('');
+  const parsed = parseJsonText(output || '');
+  const topic = String(parsed.topic || '').trim().slice(0, 500);
+  if (topic.length < 12) throw new Error('Gemini returned an invalid topic idea.');
+  return topic;
+}
+
+async function runScheduler(env: Env): Promise<void> {
+  const settings = await db(env, 'automation_settings?select=user_id,daily_target,schedule_times&enabled=eq.true');
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now);
+  const value = (name: string) => parts.find((part) => part.type === name)?.value || '';
+  const runDate = value('year') + '-' + value('month') + '-' + value('day');
+  const currentMinute = Number(value('hour')) * 60 + Number(value('minute'));
+  for (const setting of settings || []) {
+    const target = Math.max(0, Math.min(5, Number(setting.daily_target || 0)));
+    const slots: string[] = (setting.schedule_times || []).slice(0, target);
+    for (let index = 0; index < slots.length; index++) {
+      const match = /^(\d{2}):(\d{2})$/.exec(slots[index]);
+      if (!match) continue;
+      const slotMinute = Number(match[1]) * 60 + Number(match[2]);
+      if (currentMinute < slotMinute || currentMinute - slotMinute > 5) continue;
+      const inserted = await db(env, 'scheduled_jobs?on_conflict=user_id,run_date,slot_index', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+        body: JSON.stringify({
+          user_id: setting.user_id, run_date: runDate, slot_index: index,
+          scheduled_at: now.toISOString(), status: 'pending',
+        }),
+      });
+      const scheduled = inserted?.[0];
+      if (!scheduled) continue;
+      try {
+        const assets = await db(env, 'footage_assets?select=id&user_id=eq.' + encodeURIComponent(setting.user_id) + '&enabled=eq.true&limit=1');
+        if (!assets?.length) throw new Error('Upload at least one enabled gameplay clip before enabling automatic production.');
+        const topic = await generateTopic(env, setting.user_id);
+        const script = await generateScript(env, { id: setting.user_id }, { topic, tone: 'Funny + relatable', length: '30–40 seconds' });
+        const result = await createVoiceoverAndRender(env, { id: setting.user_id }, script.id);
+        await db(env, 'scheduled_jobs?id=eq.' + encodeURIComponent(scheduled.id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ status: 'done', video_id: result.video_id, error: null }),
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Scheduled generation failed.';
+        await db(env, 'scheduled_jobs?id=eq.' + encodeURIComponent(scheduled.id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ status: 'failed', attempts: 1, error: message.slice(0, 500) }),
+        }).catch(() => null);
+      }
+    }
+  }
+}
+
 function decodeBase64(value: string): Uint8Array {
   const binary = atob(value);
   const out = new Uint8Array(binary.length);
@@ -334,6 +414,9 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
 }
 
 export default {
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runScheduler(env));
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
