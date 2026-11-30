@@ -14,6 +14,11 @@ const workerUrl = ((import.meta.env.VITE_WORKER_URL as string | undefined) || ''
 
 type Page = 'Overview' | 'Generate' | 'Video Library' | 'Scripts' | 'Footage Library' | 'Music Library' | 'Publishing History' | 'Settings';
 type Row = Record<string, any>;
+const validPages: Page[] = ['Overview', 'Generate', 'Video Library', 'Scripts', 'Footage Library', 'Music Library', 'Publishing History', 'Settings'];
+function pageFromLocation(): Page {
+  const candidate = decodeURIComponent(window.location.hash.replace(/^#\\/?/, ''));
+  return validPages.includes(candidate as Page) ? candidate as Page : 'Overview';
+}
 const navigation: { label: Page; icon: typeof LayoutDashboard; group: string }[] = [
   { label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
   { label: 'Generate', icon: Sparkles, group: 'WORKSPACE' },
@@ -50,7 +55,12 @@ function Empty({ title, detail, action }: { title: string; detail: string; actio
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [page, setPage] = useState<Page>('Overview');
+  const [page, setPage] = useState<Page>(() => pageFromLocation());
+  const navigatePage = (next: Page) => {
+    setPage(next);
+    const nextHash = '#' + encodeURIComponent(next);
+    if (window.location.hash !== nextHash) window.history.pushState({ page: next }, '', nextHash);
+  };
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -76,7 +86,7 @@ export default function App() {
           <div className="nav-label">{group}</div>
           {navigation.filter(item => item.group === group).map(item => {
             const Icon = item.icon;
-            return <button key={item.label} className={cn('nav-item', page === item.label && 'active')} onClick={() => { setPage(item.label); setMobileOpen(false); }}>
+            return <button key={item.label} className={cn('nav-item', page === item.label && 'active')} onClick={() => { navigatePage(item.label); setMobileOpen(false); }}>
               <Icon size={17}/><span>{item.label}</span>{item.label === 'Generate' && <span className="nav-shortcut">⌘ K</span>}
             </button>;
           })}
@@ -92,7 +102,7 @@ export default function App() {
     <main className="main-area">
       <header className="topbar"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><div className="breadcrumb">Workspace <span>/</span> <b>{page}</b></div><div className="topbar-right"><span className="system-status"><i/> Systems idle</span><button className="icon-button" title="Refresh data" onClick={() => setRefreshKey(v => v + 1)}><RefreshCw size={16}/></button><div className="top-avatar">{(session.user.email?.[0] || 'U').toUpperCase()}</div></div></header>
       <div className="page-content" key={page}>
-        {page === 'Overview' && <Overview user={session.user} refreshKey={refreshKey} go={setPage} />}
+        {page === 'Overview' && <Overview user={session.user} refreshKey={refreshKey} go={navigatePage} />}
         {page === 'Generate' && <Generate user={session.user} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Video Library' && <VideoLibrary user={session.user} refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Scripts' && <Scripts user={session.user} refreshKey={refreshKey} notify={notify}/>}
@@ -300,7 +310,7 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
     let live=true;
     supabase!.auth.getSession().then(async ({data})=>{
       try {
-        const response=await fetch('/api/credentials',{headers:{Authorization:'Bearer '+(data.session?.access_token||'')}});
+        const response=await fetch(workerUrl+'/api/credentials',{headers:{Authorization:'Bearer '+(data.session?.access_token||'')}});
         const result=await response.json();
         if(!response.ok) throw new Error(result.error||'Could not load credential status.');
         if(live)setStatuses(result.credentials||[]);
