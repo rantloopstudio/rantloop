@@ -1,0 +1,192 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+API = os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1/"
+DB_KEY = os.environ["SUPABASE_SECRET_KEY"]
+BUCKET = os.environ["R2_BUCKET_NAME"]
+ENDPOINT = "https://" + os.environ["R2_ACCOUNT_ID"] + ".r2.cloudflarestorage.com"
+JOB_ID = os.environ["JOB_ID"]
+VIDEO_ID = os.environ["VIDEO_ID"]
+USER_ID = os.environ["USER_ID"]
+
+
+def request_json(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(
+        API + path,
+        data=data,
+        method=method,
+        headers={
+            "apikey": DB_KEY,
+            "Authorization": "Bearer " + DB_KEY,
+            "Content-Type": "application/json",
+            "Prefer": "return=minimal",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as response:
+        raw = response.read()
+        return json.loads(raw) if raw else None
+
+
+def download(key, destination):
+    subprocess.run(["aws", "s3", "cp", "s3://" + BUCKET + "/" + key, str(destination),
+                    "--endpoint-url", ENDPOINT], check=True)
+
+
+def upload(source, key):
+    subprocess.run(["aws", "s3", "cp", str(source), "s3://" + BUCKET + "/" + key,
+                    "--endpoint-url", ENDPOINT, "--content-type", "video/mp4"], check=True)
+
+
+def ass_time(seconds):
+    value = max(0, int(round(float(seconds) * 100)))
+    hours, value = divmod(value, 360000)
+    minutes, value = divmod(value, 6000)
+    secs, centis = divmod(value, 100)
+    return f"{hours}:{minutes:02}:{secs:02}.{centis:02}"
+
+
+def ass_escape(text):
+    return str(text).replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+
+
+def make_ass(segments, destination):
+    header = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,64,&H00FFFFFF,&H0000D4FF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,250,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    lines = [header]
+    for start in range(0, len(segments), 4):
+        group = segments[start:start + 4]
+        if not group:
+            continue
+        begin = float(group[0]["start"])
+        finish = float(group[-1]["end"])
+        if finish <= begin:
+            continue
+        karaoke = []
+        for word in group:
+            duration = max(1, int(round((float(word["end"]) - float(word["start"])) * 100)))
+            karaoke.append("{\\kf" + str(duration) + "}" + ass_escape(word["text"]) + " ")
+        lines.append("Dialogue: 0," + ass_time(begin) + "," + ass_time(finish) +
+                     ",Default,,0,0,0,," + "".join(karaoke).strip() + "\n")
+    destination.write_text("".join(lines), encoding="utf-8")
+
+
+def callback(status, r2_key=None, error=None):
+    payload = {"job_id": JOB_ID, "status": status}
+    if r2_key:
+        payload["r2_key"] = r2_key
+    if error:
+        payload["error"] = str(error)[:500]
+    req = urllib.request.Request(
+        os.environ["RENDER_CALLBACK_URL"],
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json",
+                 "X-RantLoop-Callback": os.environ["RENDER_CALLBACK_SECRET"]},
+    )
+    with urllib.request.urlopen(req, timeout=30) as response:
+        if response.status >= 300:
+            raise RuntimeError("Worker callback failed: " + str(response.status))
+
+
+def main():
+    video_rows = request_json("GET", "videos?select=id,user_id,voiceover_id,footage_asset_id,music_asset_id&user_id=eq."
+                              + urllib.parse.quote(USER_ID) + "&id=eq." + urllib.parse.quote(VIDEO_ID))
+    if not video_rows:
+        raise RuntimeError("Video record was not found.")
+    video = video_rows[0]
+    voice_rows = request_json("GET", "voiceovers?select=id,r2_key&user_id=eq."
+                              + urllib.parse.quote(USER_ID) + "&id=eq." + urllib.parse.quote(video["voiceover_id"]))
+    if not voice_rows or not voice_rows[0].get("r2_key"):
+        raise RuntimeError("Voiceover audio is missing.")
+    voice_key = voice_rows[0]["r2_key"]
+    captions_key = voice_key.rsplit(".", 1)[0] + ".captions.json"
+
+    footage_rows = request_json("GET", "footage_assets?select=id,r2_key&user_id=eq."
+                                 + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
+    if not footage_rows:
+        raise RuntimeError("Upload at least one Roblox gameplay clip to your R2 footage library before rendering.")
+    footage = footage_rows[0]
+
+    music_rows = request_json("GET", "music_assets?select=id,r2_key&user_id=eq."
+                               + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
+    music = music_rows[0] if music_rows else None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        voice = work / "voice.mp3"
+        footage_file = work / "gameplay.mp4"
+        captions_file = work / "captions.json"
+        ass_file = work / "captions.ass"
+        output = work / "final.mp4"
+        download(voice_key, voice)
+        download(captions_key, captions_file)
+        download(footage["r2_key"], footage_file)
+        segments = json.loads(captions_file.read_text(encoding="utf-8"))
+        if not segments:
+            raise RuntimeError("No word timestamps were returned for this voiceover.")
+        make_ass(segments, ass_file)
+
+        audio_probe = subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", str(voice)
+        ], text=True).strip()
+        duration = max(1, float(audio_probe))
+        command = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(footage_file), "-i", str(voice)]
+        if music:
+            music_file = work / "music.mp3"
+            download(music["r2_key"], music_file)
+            command += ["-stream_loop", "-1", "-i", str(music_file)]
+        video_filter = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,ass=" + str(ass_file)
+        command += ["-t", str(duration), "-vf", video_filter, "-map", "0:v:0"]
+        if music:
+            command += ["-filter_complex", "[1:a]volume=1.0[voice];[2:a]volume=-18dB[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                        "-map", "[aout]"]
+        else:
+            command += ["-map", "1:a:0"]
+        command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", "30",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                    "-movflags", "+faststart", str(output)]
+        subprocess.run(command, check=True)
+        final_key = "videos/" + USER_ID + "/" + VIDEO_ID + ".mp4"
+        upload(output, final_key)
+
+    now = datetime.now(timezone.utc).isoformat()
+    request_json("PATCH", "videos?id=eq." + urllib.parse.quote(VIDEO_ID),
+                 {"footage_asset_id": footage["id"], "music_asset_id": music["id"] if music else None})
+    request_json("PATCH", "footage_assets?id=eq." + urllib.parse.quote(footage["id"]),
+                 {"use_count": "use_count + 1", "last_used_at": now})
+    if music:
+        request_json("PATCH", "music_assets?id=eq." + urllib.parse.quote(music["id"]),
+                     {"use_count": "use_count + 1", "last_used_at": now})
+    callback("succeeded", final_key)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        try:
+            callback("failed", error=exc)
+        except Exception as callback_error:
+            print("Callback error:", callback_error, file=sys.stderr)
+        raise
