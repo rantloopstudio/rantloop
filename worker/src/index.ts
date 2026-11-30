@@ -75,6 +75,79 @@ async function saveCredential(env: Env, userId: string, provider: string, secret
   });
 }
 
+async function uploadAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
+  if (!env.MEDIA) return json({ error: 'R2 storage is not connected. Attach the MEDIA bucket binding first.' }, 409);
+  const kind = url.searchParams.get('kind');
+  if (kind !== 'footage_assets' && kind !== 'music_assets') return json({ error: 'Choose footage_assets or music_assets.' }, 400);
+  const contentType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+  const allowed = kind === 'footage_assets'
+    ? ['video/mp4', 'video/webm', 'video/quicktime']
+    : ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/ogg'];
+  if (!allowed.includes(contentType)) return json({ error: 'Unsupported file type: ' + contentType }, 415);
+  const length = Number(request.headers.get('Content-Length') || 0);
+  if (!length || length > 90 * 1024 * 1024) return json({ error: 'Upload must be between 1 byte and 90 MB.' }, 413);
+  if (!request.body) return json({ error: 'Upload body is empty.' }, 400);
+  const originalName = (url.searchParams.get('name') || 'upload').slice(0, 180);
+  const safeName = originalName.normalize('NFKC').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '').slice(-100) || 'upload';
+  const key = 'assets/' + user.id + '/' + kind + '/' + crypto.randomUUID() + '-' + safeName;
+  await env.MEDIA.put(key, request.body, { httpMetadata: { contentType } });
+  try {
+    const rows = await db(env, kind, {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ user_id: user.id, r2_key: key, original_name: originalName, enabled: true }),
+    });
+    if (!rows?.[0]) throw new Error('Asset metadata was not saved.');
+    return json({ ok: true, asset: rows[0] }, 201);
+  } catch (error) {
+    await env.MEDIA.delete(key).catch(() => null);
+    throw error;
+  }
+}
+
+async function manageAsset(env: Env, user: User, input: any): Promise<Response> {
+  if (!env.MEDIA) return json({ error: 'R2 storage is not connected.' }, 409);
+  const kind = input.kind;
+  const id = String(input.id || '');
+  if (!['footage_assets', 'music_assets'].includes(kind) || !/^[0-9a-f-]{36}$/i.test(id)) {
+    return json({ error: 'Invalid asset request.' }, 400);
+  }
+  const rows = await db(env, kind + '?select=id,r2_key,enabled&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id));
+  const asset = rows?.[0];
+  if (!asset) return json({ error: 'Asset not found.' }, 404);
+  if (input.action === 'toggle') {
+    const updated = await db(env, kind + '?user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id), {
+      method: 'PATCH', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ enabled: input.enabled === true }),
+    });
+    return json({ ok: true, asset: updated?.[0] || null });
+  }
+  if (input.action === 'delete') {
+    if (!asset.r2_key.startsWith('assets/' + user.id + '/' + kind + '/')) return json({ error: 'Asset path validation failed.' }, 403);
+    await env.MEDIA.delete(asset.r2_key);
+    await db(env, kind + '?user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
+    return json({ ok: true });
+  }
+  return json({ error: 'Unknown asset action.' }, 400);
+}
+
+async function getVideoFile(env: Env, user: User, videoId: string): Promise<Response> {
+  if (!env.MEDIA) return json({ error: 'R2 storage is not connected.' }, 409);
+  const rows = await db(env, 'videos?select=id,r2_key,script_id&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
+  const video = rows?.[0];
+  if (!video?.r2_key || !video.r2_key.startsWith('videos/' + user.id + '/')) return json({ error: 'Rendered video not found.' }, 404);
+  const object = await env.MEDIA.get(video.r2_key);
+  if (!object) return json({ error: 'Rendered video file is missing from R2.' }, 404);
+  return new Response(object.body, {
+    headers: {
+      'Content-Type': object.httpMetadata?.contentType || 'video/mp4',
+      'Content-Length': String(object.size),
+      'Content-Disposition': 'attachment; filename="rantloop-' + video.id + '.mp4"',
+      'Cache-Control': 'private, no-store',
+    },
+  });
+}
+
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -172,7 +245,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
   try {
     const response = await fetch('https://api.fish.audio/v1/tts/stream/with-timestamp', {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + fishKey, 'Content-Type': 'application/json', model: 's2.1-pro-free' },
+      headers: { Authorization: 'Bearer ' + fishKey, 'Content-Type': 'application/json', model: 's2-pro' },
       body: JSON.stringify({ text: script.narration, reference_id: voiceId, format: 'mp3', latency: 'balanced' }),
     });
     if (!response.ok || !response.body) {
@@ -289,6 +362,19 @@ export default {
           if (secret.length < 6 || secret.length > 4096) return json({ error: 'Enter a valid credential value.' }, 400);
           await saveCredential(env, user.id, provider, secret);
           return json({ ok: true, provider, masked_hint: maskSecret(secret) });
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/assets/upload') {
+          return await uploadAsset(request, env, user, url);
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/assets/manage') {
+          return await manageAsset(env, user, await request.json());
+        }
+
+        const videoFileMatch = url.pathname.match(/^\/api\/videos\/([0-9a-f-]{36})\/file$/i);
+        if (request.method === 'GET' && videoFileMatch) {
+          return await getVideoFile(env, user, videoFileMatch[1]);
         }
 
         if (request.method === 'POST' && url.pathname === '/api/generate/script') {
