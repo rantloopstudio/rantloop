@@ -22,11 +22,12 @@ Last updated: 2026-11-30
 - Create a bucket-scoped read/write application key.
 - Add `B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET_NAME`, `B2_KEY_ID`, and `B2_APPLICATION_KEY` to Cloudflare Worker settings.
 - Add the same B2 values as GitHub Actions repository secrets.
-- Apply the new storage-key migration to Supabase.
 - Confirm existing Worker runtime variables/secrets are configured, including Supabase keys, credential encryption key, GitHub Actions token and callback secret.
 - Add valid Gemini and Fish Audio credentials in Settings.
 - Upload at least one enabled Roblox gameplay clip (max 40 MB). Music is optional.
 - Add YouTube OAuth refresh-token JSON and Instagram professional-account Page-token JSON if publishing is desired.
+
+- The storage-key migration has been applied and the live schema was checked.
 
 ## Not yet verified
 
