@@ -20,3 +20,10 @@
 .credential-input { display: flex; gap: 8px; }
 .credential-input input { min-width: 0; flex: 1; border: 1px solid var(--border, #2b2b2b); border-radius: 9px; background: var(--surface-2, #171717); color: inherit; padding: 10px 12px; font: inherit; font-size: 12px; }
 @media (max-width: 720px) { .credential-row { grid-template-columns: 1fr; gap: 10px; } }
+
+
+.upload-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.upload-label:has(input:disabled) { opacity: .65; cursor: wait; }
+.asset-actions { display: flex; align-items: center; gap: 7px; }
+.asset-actions .secondary-button { white-space: nowrap; }
+.asset-actions .icon-button { width: 32px; height: 32px; }
