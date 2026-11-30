@@ -16,7 +16,7 @@ type Page = 'Overview' | 'Generate' | 'Video Library' | 'Scripts' | 'Footage Lib
 type Row = Record<string, any>;
 const validPages: Page[] = ['Overview', 'Generate', 'Video Library', 'Scripts', 'Footage Library', 'Music Library', 'Publishing History', 'Settings'];
 function pageFromLocation(): Page {
-  const candidate = decodeURIComponent(window.location.hash.replace(/^#\\/?/, ''));
+  const candidate = decodeURIComponent(window.location.hash.replace(/^#\/?/, ''));
   return validPages.includes(candidate as Page) ? candidate as Page : 'Overview';
 }
 const navigation: { label: Page; icon: typeof LayoutDashboard; group: string }[] = [
