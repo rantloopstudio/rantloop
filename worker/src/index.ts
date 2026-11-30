@@ -439,8 +439,13 @@ async function generateScript(env: Env, user: User, input: any): Promise<any> {
       },
     }),
   });
-  const result: any = await response.json();
-  if (!response.ok) throw new Error(result?.error?.message || 'Gemini script generation failed (' + response.status + ').');
+  const responseBody = await response.text();
+  let result: any = {};
+  try { result = responseBody ? JSON.parse(responseBody) : {}; } catch { result = { raw: responseBody }; }
+  if (!response.ok) {
+    const detail = result?.error?.message || result?.message || result?.error_description || result?.error || result?.raw;
+    throw new Error('Gemini API (' + response.status + '): ' + (typeof detail === 'string' ? detail : JSON.stringify(detail || result).slice(0, 1200)));
+  }
   const text = result?.steps?.find((step: any) => step.type === 'model_output')?.content?.map((part: any) => part.text || '').join('');
   const parsed = parseJsonText(text || '');
   for (const field of ['title', 'hook', 'narration', 'closing_line']) {
