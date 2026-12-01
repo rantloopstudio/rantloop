@@ -567,7 +567,7 @@ async function recoverStaleRenderJobs(env: Env): Promise<void> {
       encodeURIComponent(video.id) + '&status=in.(queued,dispatched,running)&limit=1');
     if (activeJobs?.length) continue;
     if (video.voiceover_id) {
-      const voiceovers = await db(env, 'voiceovers?select=id,status,updated_at& id=eq.' +
+      const voiceovers = await db(env, 'voiceovers?select=id,status,updated_at&id=eq.' +
         encodeURIComponent(video.voiceover_id));
       const voiceover = voiceovers?.[0];
       if (voiceover?.status === 'running' && Date.parse(voiceover.updated_at || '') < Date.parse(cutoff)) {
