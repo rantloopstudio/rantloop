@@ -396,25 +396,43 @@ async function rerenderExistingVideo(env: Env, user: User, videoId: string): Pro
   if (!video) throw new Error('Video not found in your workspace.');
   if (!video.voiceover_id) throw new Error('This video has no saved voiceover to reuse.');
   if (!['rendered', 'failed', 'expired'].includes(String(video.status))) {
+    const activeJobs = await db(env, 'render_jobs?select=id,status&video_id=eq.' +
+      encodeURIComponent(video.id) + '&status=in.(queued,dispatched,running)&limit=1');
+    if (activeJobs?.[0]) return { video_id: video.id, render_job_id: activeJobs[0].id, status: activeJobs[0].status, already_queued: true };
     throw new Error('This video cannot be re-rendered while its status is ' + video.status + '.');
   }
   const voiceovers = await db(env, 'voiceovers?select=id,storage_key,status&user_id=eq.' +
     encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(video.voiceover_id));
-  if (!voiceovers?.[0]?.storage_key || !String(voiceovers[0].storage_key).startsWith('voiceovers/' + user.id + '/')) {
-    throw new Error('The saved voiceover has expired or is missing. Generate a new voiceover first.');
+  if (voiceovers?.[0]?.status !== 'succeeded' || !voiceovers?.[0]?.storage_key ||
+      !String(voiceovers[0].storage_key).startsWith('voiceovers/' + user.id + '/')) {
+    throw new Error('The saved voiceover has failed, expired, or is missing. Generate a new voiceover first.');
   }
-  const idempotencyKey = await sha256(video.id + ':rerender:' + crypto.randomUUID());
-  const jobs = await db(env, 'render_jobs', {
-    method: 'POST', headers: { Prefer: 'return=representation' },
-    body: JSON.stringify({ user_id: user.id, video_id: video.id, idempotency_key: idempotencyKey, status: 'queued' }),
-  });
-  const job = jobs?.[0];
-  if (!job?.id) throw new Error('Could not create a render job.');
-  try {
-    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id) + '&user_id=eq.' + encodeURIComponent(user.id), {
-      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+
+  // Atomically claim the video before creating a job. A second click cannot
+  // create another render while the first request has it queued.
+  const claimed = await db(env, 'videos?id=eq.' + encodeURIComponent(video.id) +
+    '&user_id=eq.' + encodeURIComponent(user.id) + '&status=in.(rendered,failed,expired)', {
+      method: 'PATCH', headers: { Prefer: 'return=representation' },
       body: JSON.stringify({ status: 'queued', storage_key: null, error: null }),
     });
+  if (!claimed?.[0]) {
+    const activeJobs = await db(env, 'render_jobs?select=id,status&video_id=eq.' +
+      encodeURIComponent(video.id) + '&status=in.(queued,dispatched,running)&limit=1');
+    if (activeJobs?.[0]) return { video_id: video.id, render_job_id: activeJobs[0].id, status: activeJobs[0].status, already_queued: true };
+    throw new Error('A render for this video has already been started. Refresh the library for its latest status.');
+  }
+
+  let jobId: string | null = null;
+  try {
+    const idempotencyKey = await sha256(video.id + ':rerender:' + crypto.randomUUID());
+    const jobs = await db(env, 'render_jobs', {
+      method: 'POST', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ user_id: user.id, video_id: video.id, idempotency_key: idempotencyKey, status: 'queued' }),
+    });
+    const job = jobs?.[0];
+    if (!job?.id) throw new Error('Could not create a render job.');
+    jobId = job.id;
+
     const owner = required(env.GITHUB_OWNER, 'GITHUB_OWNER');
     const repository = required(env.GITHUB_REPO, 'GITHUB_REPO');
     const workflow = env.GITHUB_WORKFLOW || 'render-video.yml';
@@ -442,7 +460,7 @@ async function rerenderExistingVideo(env: Env, user: User, videoId: string): Pro
     return { video_id: video.id, render_job_id: job.id, status: 'dispatched' };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Re-render dispatch failed.';
-    await db(env, 'render_jobs?id=eq.' + encodeURIComponent(job.id), {
+    if (jobId) await db(env, 'render_jobs?id=eq.' + encodeURIComponent(jobId), {
       method: 'PATCH', headers: { Prefer: 'return=minimal' },
       body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
     }).catch(() => null);
@@ -529,21 +547,69 @@ function decodeBase64(value: string): Uint8Array {
 }
 
 async function createVoiceoverAndRender(env: Env, user: User, scriptId: string): Promise<any> {
-  
   const scripts = await db(env, 'scripts?select=id,user_id,title,narration&user_id=eq.' +
     encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(scriptId));
   const script = scripts?.[0];
   if (!script) throw new Error('Script not found in your workspace.');
-  const fishKey = await readCredential(env, user.id, 'fish_audio');
-  const voiceId = await readCredential(env, user.id, 'fish_audio_voice');
-  const voiceovers = await db(env, 'voiceovers', {
-    method: 'POST', headers: { Prefer: 'return=representation' },
-    body: JSON.stringify({ user_id: user.id, script_id: scriptId, provider: 'fish_audio', provider_voice_id: voiceId, status: 'running', attempts: 1 }),
-  });
-  const voiceover = voiceovers[0];
-  let createdVideoId: string | null = null;
+
+  // One production video per script. Return an existing in-progress or finished
+  // video instead of generating another voiceover/video on repeat clicks.
+  const existingRows = await db(env, 'videos?select=id,status,voiceover_id&user_id=eq.' +
+    encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId) +
+    '&order=created_at.desc&limit=1');
+  let video = existingRows?.[0];
+  if (video && ['queued', 'rendering', 'rendered'].includes(String(video.status))) {
+    return { video_id: video.id, status: video.status, already_exists: true };
+  }
+
+  // Reuse an earlier failed/expired video row. For a new script, reserve its
+  // unique active row before calling Fish Audio so simultaneous requests race
+  // on the database constraint rather than creating duplicate videos.
+  if (video) {
+    const claimed = await db(env, 'videos?id=eq.' + encodeURIComponent(video.id) +
+      '&user_id=eq.' + encodeURIComponent(user.id) + '&status=in.(failed,expired,draft)', {
+        method: 'PATCH', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ status: 'queued', storage_key: null, error: null }),
+      });
+    if (!claimed?.[0]) {
+      const current = await db(env, 'videos?select=id,status&user_id=eq.' +
+        encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId) +
+        '&order=created_at.desc&limit=1');
+      if (current?.[0]) return { video_id: current[0].id, status: current[0].status, already_exists: true };
+      throw new Error('Could not reserve this script for rendering. Refresh and try again.');
+    }
+    video = claimed[0];
+  } else {
+    try {
+      const reserved = await db(env, 'videos', {
+        method: 'POST', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ user_id: user.id, script_id: scriptId, status: 'queued' }),
+      });
+      video = reserved?.[0];
+    } catch (error) {
+      const current = await db(env, 'videos?select=id,status&user_id=eq.' +
+        encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId) +
+        '&order=created_at.desc&limit=1');
+      if (current?.[0] && ['queued', 'rendering', 'rendered'].includes(String(current[0].status))) {
+        return { video_id: current[0].id, status: current[0].status, already_exists: true };
+      }
+      throw error;
+    }
+  }
+  if (!video?.id) throw new Error('Could not reserve a video record for this script.');
+
+  let voiceover: any = null;
   let createdJobId: string | null = null;
   try {
+    const fishKey = await readCredential(env, user.id, 'fish_audio');
+    const voiceId = await readCredential(env, user.id, 'fish_audio_voice');
+    const voiceovers = await db(env, 'voiceovers', {
+      method: 'POST', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ user_id: user.id, script_id: scriptId, provider: 'fish_audio', provider_voice_id: voiceId, status: 'running', attempts: 1 }),
+    });
+    voiceover = voiceovers?.[0];
+    if (!voiceover?.id) throw new Error('Could not create a voiceover record.');
+
     const response = await fetch('https://api.fish.audio/v1/tts/stream/with-timestamp', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + fishKey, 'Content-Type': 'application/json', model: 's2.1-pro-free' },
@@ -608,19 +674,20 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
       method: 'PATCH', headers: { Prefer: 'return=minimal' },
       body: JSON.stringify({ storage_key: audioKey, duration_ms: durationMs, character_count: script.narration.length, status: 'succeeded', error: null }),
     });
-    const videos = await db(env, 'videos', {
-      method: 'POST', headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ user_id: user.id, script_id: scriptId, voiceover_id: voiceover.id, status: 'queued' }),
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ voiceover_id: voiceover.id, status: 'queued', storage_key: null, error: null }),
     });
-    const video = videos[0];
-    createdVideoId = video.id;
-    const idempotencyKey = await sha256(video.id + ':render:v1');
+
+    const idempotencyKey = await sha256(video.id + ':render:' + voiceover.id);
     const jobs = await db(env, 'render_jobs', {
       method: 'POST', headers: { Prefer: 'return=representation' },
       body: JSON.stringify({ user_id: user.id, video_id: video.id, idempotency_key: idempotencyKey, status: 'queued' }),
     });
-    const job = jobs[0];
+    const job = jobs?.[0];
+    if (!job?.id) throw new Error('Could not create a render job.');
     createdJobId = job.id;
+
     const owner = required(env.GITHUB_OWNER, 'GITHUB_OWNER');
     const repository = required(env.GITHUB_REPO, 'GITHUB_REPO');
     const workflow = env.GITHUB_WORKFLOW || 'render-video.yml';
@@ -638,22 +705,27 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     });
     if (!dispatch.ok) throw new Error('GitHub Actions dispatch failed (' + dispatch.status + '): ' + (await dispatch.text()).slice(0, 300));
     await db(env, 'render_jobs?id=eq.' + encodeURIComponent(job.id), {
-      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'dispatched', attempts: 1 }),
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'dispatched', attempts: 1, error: null }),
     });
     await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
-      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'rendering', error: null }),
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'rendering', error: null }),
     });
     return { video_id: video.id, render_job_id: job.id, status: 'dispatched' };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Voiceover generation failed.';
-    await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id), {
-      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+    if (voiceover?.id) await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
     }).catch(() => null);
     if (createdJobId) await db(env, 'render_jobs?id=eq.' + encodeURIComponent(createdJobId), {
-      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
     }).catch(() => null);
-    if (createdVideoId) await db(env, 'videos?id=eq.' + encodeURIComponent(createdVideoId), {
-      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
     }).catch(() => null);
     throw error;
   }
