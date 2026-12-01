@@ -395,10 +395,20 @@ async function rerenderExistingVideo(env: Env, user: User, videoId: string): Pro
   const video = videos?.[0];
   if (!video) throw new Error('Video not found in your workspace.');
   if (!video.voiceover_id) throw new Error('This video has no saved voiceover to reuse.');
+  const activeJobs = await db(env, 'render_jobs?select=id,status,updated_at,created_at&video_id=eq.' +
+    encodeURIComponent(video.id) + '&status=in.(queued,dispatched,running)&order=created_at.desc&limit=1');
+  if (activeJobs?.[0]) {
+    const activeJob = activeJobs[0];
+    const staleBefore = Date.now() - 30 * 60 * 1000;
+    if (Date.parse(activeJob.updated_at || activeJob.created_at) > staleBefore) {
+      return { video_id: video.id, render_job_id: activeJob.id, status: activeJob.status, already_queued: true };
+    }
+    await db(env, 'render_jobs?id=eq.' + encodeURIComponent(activeJob.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: 'Render job timed out before completion.' }),
+    });
+  }
   if (!['rendered', 'failed', 'expired'].includes(String(video.status))) {
-    const activeJobs = await db(env, 'render_jobs?select=id,status&video_id=eq.' +
-      encodeURIComponent(video.id) + '&status=in.(queued,dispatched,running)&limit=1');
-    if (activeJobs?.[0]) return { video_id: video.id, render_job_id: activeJobs[0].id, status: activeJobs[0].status, already_queued: true };
     throw new Error('This video cannot be re-rendered while its status is ' + video.status + '.');
   }
   const voiceovers = await db(env, 'voiceovers?select=id,storage_key,status&user_id=eq.' +
