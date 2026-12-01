@@ -126,7 +126,7 @@ create table public.videos (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   script_id uuid not null references public.scripts(id) on delete cascade,
-  voiceover_id uuid not null unique references public.voiceovers(id) on delete cascade,
+  voiceover_id uuid unique references public.voiceovers(id) on delete cascade,
   footage_asset_id uuid references public.footage_assets(id) on delete set null,
   music_asset_id uuid references public.music_assets(id) on delete set null,
   r2_key text,
