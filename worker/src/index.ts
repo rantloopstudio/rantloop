@@ -558,8 +558,44 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId) +
     '&order=created_at.desc&limit=1');
   let video = existingRows?.[0];
-  if (video && ['queued', 'rendering', 'rendered'].includes(String(video.status))) {
+  if (video?.status === 'rendered') {
     return { video_id: video.id, status: video.status, already_exists: true };
+  }
+  if (video && ['queued', 'rendering'].includes(String(video.status))) {
+    const [activeJobs, linkedVoiceovers] = await Promise.all([
+      db(env, 'render_jobs?select=id,status,updated_at,created_at&video_id=eq.' +
+        encodeURIComponent(video.id) + '&status=in.(queued,dispatched,running)&order=created_at.desc&limit=1'),
+      video.voiceover_id
+        ? db(env, 'voiceovers?select=id,status,storage_key,updated_at,created_at&id=eq.' + encodeURIComponent(video.voiceover_id))
+        : Promise.resolve([]),
+    ]);
+    const activeJob = activeJobs?.[0];
+    const linkedVoiceover = linkedVoiceovers?.[0];
+    const staleBefore = Date.now() - 30 * 60 * 1000;
+    const jobIsFresh = Boolean(activeJob && Date.parse(activeJob.updated_at || activeJob.created_at) > staleBefore);
+    const voiceoverIsFresh = Boolean(linkedVoiceover?.status === 'running' &&
+      Date.parse(linkedVoiceover.updated_at || linkedVoiceover.created_at) > staleBefore);
+    if (jobIsFresh || voiceoverIsFresh) {
+      return { video_id: video.id, status: video.status, already_exists: true };
+    }
+
+    // Recover abandoned queue entries instead of leaving them stuck forever.
+    if (activeJob) await db(env, 'render_jobs?id=eq.' + encodeURIComponent(activeJob.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: 'Render job timed out before completion.' }),
+    });
+    if (linkedVoiceover?.status === 'running') await db(env, 'voiceovers?id=eq.' + encodeURIComponent(linkedVoiceover.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: 'Voiceover generation timed out.' }),
+    });
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: 'The previous queue attempt timed out. Retrying now.' }),
+    });
+    video.status = 'failed';
+    if (linkedVoiceover?.status === 'succeeded' && linkedVoiceover.storage_key) {
+      return await rerenderExistingVideo(env, user, video.id);
+    }
   }
 
   // Reuse an earlier failed/expired video row. For a new script, reserve its
