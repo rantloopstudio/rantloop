@@ -57,6 +57,8 @@ def ass_escape(text):
 
 
 def make_ass(segments, destination):
+    # Two-word maximum captions, centered horizontally and raised 25% from
+    # the bottom edge. A short scale overshoot gives each caption a medium pop.
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -66,28 +68,36 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,64,&H00FFFFFF,&H0000D4FF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,250,1
+Style: Default,DejaVu Sans,64,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,480,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header]
-    for start in range(0, len(segments), 4):
-        group = segments[start:start + 4]
+    for index in range(0, len(segments), 2):
+        group = segments[index:index + 2]
         if not group:
             continue
         begin = float(group[0]["start"])
         finish = float(group[-1]["end"])
         if finish <= begin:
             continue
-        karaoke = []
-        for word in group:
-            duration = max(1, int(round((float(word["end"]) - float(word["start"])) * 100)))
-            karaoke.append("{\\kf" + str(duration) + "}" + ass_escape(word["text"]) + " ")
-        lines.append("Dialogue: 0," + ass_time(begin) + "," + ass_time(finish) +
-                     ",Default,,0,0,0,," + "".join(karaoke).strip() + "\n")
+        caption = " ".join(ass_escape(word["text"]) for word in group).strip()
+        if not caption:
+            continue
+        # Start slightly undersized, overshoot to 110%, then settle at 100%.
+        animated_caption = (
+            r"{\an2\fscx82\fscy82\alpha&H18&"
+            r"\t(0,130,\fscx110\fscy110\alpha&H00&)"
+            r"\t(130,230,\fscx100\fscy100)}"
+            + caption
+        )
+        lines.append(
+            "Dialogue: 0," + ass_time(begin) + "," + ass_time(finish)
+            + ",Default,,0,0,480,,"
+            + animated_caption + "\n"
+        )
     destination.write_text("".join(lines), encoding="utf-8")
-
 
 def callback(status, storage_key=None, error=None):
     payload = {"job_id": JOB_ID, "status": status}
