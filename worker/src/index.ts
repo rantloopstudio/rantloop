@@ -443,7 +443,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
   try {
     const response = await fetch('https://api.fish.audio/v1/tts/stream/with-timestamp', {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + fishKey, 'Content-Type': 'application/json', model: 's2-pro' },
+      headers: { Authorization: 'Bearer ' + fishKey, 'Content-Type': 'application/json', model: 's2.1-pro-free' },
       body: JSON.stringify({ text: script.narration, reference_id: voiceId, format: 'mp3', latency: 'balanced' }),
     });
     if (!response.ok || !response.body) {
