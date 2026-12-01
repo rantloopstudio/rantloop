@@ -2,24 +2,39 @@
 
 Use this when creating each Roblox-rant / internet-story script.
 
+## Reference editing style
+Use the three inspected reference Shorts as directional examples:
+- RuxRants parody: intentionally excessive meme density; treat it as a parody, not a target frequency.
+- RoRants: gameplay plus topical visual inserts that illustrate what the narration is discussing, with occasional reaction memes.
+- SillyWilly: gameplay/character interactions carry much of the story, with very few reaction memes.
+
+Do not copy their scripts, assets, or exact edits. Apply the shared principle: every visual or sound cue must have a specific editorial reason.
+
 ## Asset inventory (required before writing edit cues)
-Read enabled rows for this user's public.meme_assets and public.sfx_assets tables. Select only id, original_name, content_type, enabled. Use only rows where enabled=true. Treat original_name as the human-readable asset label. Filenames should describe the reaction or sound (for example, shocked_reaction.gif, side_eye.png, impact.mp3, whoosh.wav). Never invent an asset, asset ID, filename, or storage path. If a library is empty or no asset fits, leave that cue type empty.
+Read enabled rows for this user's public.meme_assets and public.sfx_assets tables. Select only id, original_name, content_type, enabled. Use only rows where enabled=true. Treat original_name as a human-readable label, not proof of the actual media content. Never invent an asset, asset ID, filename, or storage path. If a library is empty or no asset fits, leave that cue type empty.
+
+If a supported connected tool provides the actual image/audio contents or a usable preview, inspect the media before assigning it. If only metadata/filenames are available, do not claim visual or acoustic inspection. Be conservative when a filename is ambiguous.
 
 ## Editorial rules
-- Use memes as visual punchlines, reaction punctuation, or contrast on a specific reveal. Do not decorate every sentence.
-- Usually use 1–3 meme moments in a 35–50 second script. Use fewer when the story does not call for them.
-- Place a meme at the reveal, absurd detail, unexpected reversal, or strongest reaction beat—not randomly between sentences.
-- Avoid covering captions or obscuring gameplay for long. Use center, top, bottom, left, or right positions; default to center for a quick reaction, and top/bottom when captions occupy the lower center.
-- The renderer automatically gives every meme a quick 110% → 100% pop and starts fading it out immediately as it appears. Do not request extra flashing or strobing effects.
-- Use sound effects sparingly: generally 1–3 per script maximum. An impact belongs on a genuine reveal or punchline; a whoosh belongs on a meaningful transition. Never add sound just to fill silence.
-- Keep SFX beneath narration (normally volume 0.45–0.70) and avoid stacking several effects on one moment or obscuring important speech.
-- Use only the uploaded assets in the user's libraries. Do not source or invent additional memes or sound files.
+- Gameplay is the default visual layer. Prefer showing the relevant Roblox scene, character interaction, or topical evidence over inserting a random reaction image.
+- Use topical images/screenshots when they help explain or prove the narration's subject.
+- Use reaction memes only when the line creates a clear reaction/punchline/contrast opportunity. Do not decorate every sentence.
+- There is no fixed meme quota or minimum frequency. The inspected references ranged from sparse reaction memes to intentionally excessive parody; choose the density that suits the story and never imitate the parody's excess by default.
+- Do not place a meme just because a certain number of seconds has passed. Place it on the exact story beat it reinforces.
+- Avoid covering important captions or obscuring the gameplay for longer than needed. Default to center for a quick reaction; use another position only when it improves clarity.
+- The renderer gives each meme a quick 110% -> 100% entrance, holds it fully visible for 0.1 seconds, then fades it smoothly over the remaining cue duration. Do not request strobing or extra flashing.
+- Sound effects are accents, not a continuous layer. Add one only when the sound meaningfully reinforces a reveal, punchline, reaction, or transition.
+- Do not use Vine boom by default or repeatedly. Choose an effect because it fits the moment, not because it is a familiar meme sound.
+- Never stack multiple effects on one beat unless the combination is clearly intentional. Keep effects beneath narration and avoid masking important words.
+- If no available effect clearly fits, use no SFX. Silence is preferable to a mismatched effect.
 
 ## Timing
-- All timestamps are seconds from the beginning of the narration audio, not wall-clock time.
-- Estimate cue timing from the narration's spoken word count and sentence order at approximately 2.4–2.6 words per second. Place the cue at the start of the sentence or phrase containing the reveal/punchline. Prefer a slightly late cue over one that spoils the reveal.
-- Use durations around 0.8–1.8 seconds for memes and 0.3–1.2 seconds for SFX. Do not exceed 4 seconds for a meme or 5 seconds for an SFX.
-- If a cue's timing is uncertain, omit it rather than pretending it is frame-accurate. These are editorial estimates until audio is generated.
+- All timestamps are seconds from the beginning of the narration audio.
+- Estimate cue timing from spoken word count and sentence order at approximately 2.4–2.6 words per second. These are estimates until actual generated narration timestamps are available.
+- Place a cue at the word/phrase where the reveal or reaction becomes clear, not at the beginning of a long setup sentence. Prefer slightly late over spoiling the reveal.
+- Use meme durations generally around 1.2–2.0 seconds, adjusted to the visual and joke. Use a short 0.1-second fully visible hold after the entrance, followed by the fade handled by the renderer.
+- Use SFX durations generally around 0.3–1.2 seconds, adjusted to the actual asset.
+- If timing or asset suitability is uncertain, omit the cue rather than pretending it is frame-accurate.
 
 ## Supabase edit_timeline JSON
 Insert edit_timeline with each public.scripts row. Use exactly this shape:
@@ -28,15 +43,15 @@ Insert edit_timeline with each public.scripts row. Use exactly this shape:
       "overlays": [{
         "asset_id": "UUID from public.meme_assets",
         "start_seconds": 12.4,
-        "duration_seconds": 1.2,
+        "duration_seconds": 1.5,
         "position": "center",
-        "scale": 0.72
+        "scale": 0.75
       }],
       "sound_effects": [{
         "asset_id": "UUID from public.sfx_assets",
         "start_seconds": 12.4,
         "duration_seconds": 0.8,
-        "volume": 0.6
+        "volume": 0.45
       }]
     }
 
@@ -45,7 +60,11 @@ Insert edit_timeline with each public.scripts row. Use exactly this shape:
 - duration_seconds is seconds; use 0.2–4.0 for overlays and 0.1–5.0 for sound effects.
 - position must be one of center, top, bottom, left, right.
 - scale must be between 0.25 and 0.90.
-- volume must be between 0.05 and 1.0; prefer 0.45–0.70.
+- volume must be between 0.05 and 1.0; prefer 0.40–0.60.
 - Always include both arrays, even if empty.
 - Do not put filenames or storage keys in the timeline; use UUIDs only.
-- Verify every referenced ID exists in the current enabled inventory before inserting the script.
+- Verify every referenced ID exists in the current enabled inventory before inserting.
+
+## Existing-draft backfill
+For existing rows in public.scripts for this user where status='draft' and edit_timeline is null or both arrays are empty: read each narration and assign cues only where a specific moment and enabled asset fit. Update only edit_timeline. Preserve every non-empty timeline and never change script text, status, or other columns. Do not modify non-draft scripts. If no suitable cue exists, leave the timeline empty.
+
