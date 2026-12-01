@@ -4,7 +4,7 @@ Use this when creating each Roblox-rant / internet-story script.
 
 ## Reference editing style
 Use the three inspected reference Shorts as directional examples:
-- RuxRants parody: intentionally excessive meme density; treat it as a parody, not a target frequency.
+- RuxRants: deliberately high-density meme editing with repeated Vine booms as a recurring comedic beat. This is a valid style choice when the script's tone supports it, not merely something to avoid.
 - RoRants: gameplay plus topical visual inserts that illustrate what the narration is discussing, with occasional reaction memes.
 - SillyWilly: gameplay/character interactions carry much of the story, with very few reaction memes.
 
@@ -23,8 +23,9 @@ If a supported connected tool provides the actual image/audio contents or a usab
 - Do not place a meme just because a certain number of seconds has passed. Place it on the exact story beat it reinforces.
 - Avoid covering important captions or obscuring the gameplay for longer than needed. Default to center for a quick reaction; use another position only when it improves clarity.
 - The renderer gives each meme a quick 110% -> 100% entrance, holds it fully visible for 0.1 seconds, then fades it smoothly over the remaining cue duration. Do not request strobing or extra flashing.
-- Sound effects are accents, not a continuous layer. Add one only when the sound meaningfully reinforces a reveal, punchline, reaction, or transition.
-- Do not use Vine boom by default or repeatedly. Choose an effect because it fits the moment, not because it is a familiar meme sound.
+- Sound effects should reinforce the rhythm and tone of the specific script. Sparse use is right for gameplay-led/story-led edits; repeated effects can be right for deliberately chaotic, parody-heavy edits.
+- Vine boom is allowed to recur when the reference style or joke calls for it. Treat repeated Vine booms as a deliberate comedic motif: place them on separate punchlines, reactions, or visual hits, rather than inserting them at fixed time intervals.
+- Do not impose a blanket Vine-boom ban or a blanket Vine-boom quota. Choose the density from the script's tone and the reference style. Avoid repetition only when it becomes unrelated to the joke or masks narration.
 - Never stack multiple effects on one beat unless the combination is clearly intentional. Keep effects beneath narration and avoid masking important words.
 - If no available effect clearly fits, use no SFX. Silence is preferable to a mismatched effect.
 
