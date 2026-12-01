@@ -49,6 +49,21 @@ function Status({ value }: { value?: string }) {
   const status = value || 'draft';
   return <span className={cn('status', statusClass(status))}><i />{status.replaceAll('_', ' ')}</span>;
 }
+function dedupeVideos(rows: Row[]) {
+  const priority: Record<string, number> = { rendered: 5, rendering: 4, queued: 3, failed: 2, expired: 1, draft: 0 };
+  const byScript = new Map<string, Row>();
+  for (const row of rows) {
+    const key = String(row.script_id || row.id);
+    const current = byScript.get(key);
+    const nextRank = priority[String(row.status)] ?? -1;
+    const currentRank = current ? (priority[String(current.status)] ?? -1) : -1;
+    if (!current || nextRank > currentRank ||
+        (nextRank === currentRank && Date.parse(row.created_at || '') > Date.parse(current.created_at || ''))) {
+      byScript.set(key, row);
+    }
+  }
+  return [...byScript.values()].sort((a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));
+}
 function Empty({ title, detail, action }: { title: string; detail: string; action?: React.ReactNode }) {
   return <div className="empty"><div className="empty-icon"><Clapperboard size={20} /></div><b>{title}</b><p>{detail}</p>{action}</div>;
 }
@@ -177,9 +192,10 @@ function useRows(table: string, user: User, refreshKey: number, order = 'created
 function Overview({ user, refreshKey, go }: { user: User; refreshKey: number; go: (p: Page)=>void }) {
   const scripts = useRows('scripts', user, refreshKey);
   const videos = useRows('videos', user, refreshKey);
+  const videoRows = useMemo(() => dedupeVideos(videos.rows), [videos.rows]);
   const renders = useRows('render_jobs', user, refreshKey);
   const published = useRows('publishing_jobs', user, refreshKey);
-  const done = videos.rows.filter(v=>v.status==='rendered').length;
+  const done = videoRows.filter(v=>v.status==='rendered').length;
   const posted = published.rows.filter(v=>v.status==='succeeded').length;
   const stats = [
     { label: 'Videos rendered', value: done, note: 'Ready to publish', icon: Video },
@@ -191,12 +207,13 @@ function Overview({ user, refreshKey, go }: { user: User; refreshKey: number; go
     <div className="welcome-strip"><div className="welcome-icon"><Sparkles size={19}/></div><div><b>Your next story starts here.</b><p>Turn a viral situation, meme, celebrity moment, tech story or gaming topic into a short-form rant, then publish it to both platforms.</p></div><button onClick={()=>go('Scripts')}>Open script inbox <ArrowUpRight size={15}/></button></div>
     <div className="section-title"><div><h2>At a glance</h2><p>Live counts from your workspace</p></div><span className="live-label"><i/> LIVE DATA</span></div>
     <div className="stats-grid">{stats.map(({label,value,note,icon:Icon},i)=><div className="stat-card" key={label}><div className="stat-top"><span>{label}</span><div className="stat-icon"><Icon size={17}/></div></div><div className="stat-value">{scripts.loading||videos.loading?'—':value}</div><div className="stat-note">{note}</div></div>)}</div>
-    <div className="dashboard-grid"><div className="panel recent-panel"><div className="panel-head"><div><h2>Recent videos</h2><p>Your latest production activity</p></div><button className="text-button" onClick={()=>go('Video Library')}>View library <ArrowUpRight size={14}/></button></div>{videos.loading?<div className="table-loading">Loading videos…</div>:videos.rows.length===0?<Empty title="Nothing rendered yet" detail="Your finished videos will show up here once the render pipeline is connected." action={<button className="secondary-button" onClick={()=>go('Scripts')}>Start with a script</button>}/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody>{videos.rows.slice(0,5).map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.scripts?.title || v.title || 'Internet-culture rant video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td></tr>)}</tbody></table></div>}</div>
+    <div className="dashboard-grid"><div className="panel recent-panel"><div className="panel-head"><div><h2>Recent videos</h2><p>Your latest production activity</p></div><button className="text-button" onClick={()=>go('Video Library')}>View library <ArrowUpRight size={14}/></button></div>{videos.loading?<div className="table-loading">Loading videos…</div>:videoRows.length===0?<Empty title="Nothing rendered yet" detail="Your finished videos will show up here once the render pipeline is connected." action={<button className="secondary-button" onClick={()=>go('Scripts')}>Start with a script</button>}/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody>{videoRows.slice(0,5).map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.scripts?.title || v.title || 'Internet-culture rant video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td></tr>)}</tbody></table></div>}</div>
       <div className="panel pipeline-panel"><div className="panel-head"><div><h2>Production pipeline</h2><p>From idea to upload</p></div><span className="pipeline-tag">5 / DAY</span></div><div className="pipeline-list">{[{n:'01',name:'Script inbox',desc:'ChatGPT prepares drafts and saves them to Supabase',icon:FileText},{n:'02',name:'Voiceover',desc:'Fish Audio creates narration',icon:AudioLines},{n:'03',name:'Video rendering',desc:'FFmpeg builds the Short / Reel',icon:Clapperboard},{n:'04',name:'Publishing',desc:'YouTube + Instagram',icon:Zap}].map(({n,name,desc,icon:Icon})=><div className="pipeline-step" key={n}><div className="pipeline-number">{n}</div><div className="pipeline-icon"><Icon size={16}/></div><div><b>{name}</b><small>{desc}</small></div><span className="pipeline-pending">Setup</span></div>)}</div><div className="pipeline-foot"><span><i/> Pipeline setup in progress</span><button onClick={()=>go('Settings')}>Configure <ArrowUpRight size={13}/></button></div></div></div>
   </>;
 }
 function VideoLibrary({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows('videos',user,refreshKey);
+  const displayRows = useMemo(() => dedupeVideos(rows), [rows]);
   const [downloading,setDownloading]=useState('');
   const [publishing,setPublishing]=useState('');
   const [rerendering,setRerendering]=useState('');
@@ -234,7 +251,7 @@ function VideoLibrary({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:n
     } catch(err){notify(err instanceof Error?err.message:'Could not download video.');}
     finally{setDownloading('');}
   }
-  return <><PageHeading eyebrow="LIBRARY" title="Your videos" detail="Every video you've created, rendered and queued for publishing."/><div className="panel"><div className="panel-head"><div><h2>All videos</h2><p>{rows.length} videos in your library</p></div><div className="panel-actions"><button className="secondary-button" onClick={()=>window.location.reload()}><RefreshCw size={14}/> Refresh</button></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title="Your library is empty" detail="Generated videos will appear here after the first successful render."/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th><th>FILE</th><th>ACTIONS</th></tr></thead><tbody>{rows.map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.title || 'Roblox rant video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td><td>{v.storage_key?<span className="file-ready"><Check size={13}/> Ready</span>:'—'}</td><td><div className="asset-actions">{v.storage_key&&<button className="secondary-button" disabled={downloading===v.id} onClick={()=>download(v.id)}>{downloading===v.id?'Preparing…':'Download'}</button>}{v.voiceover_id&&['rendered','failed','expired'].includes(v.status)&&<button className="secondary-button" disabled={rerendering===v.id} onClick={()=>rerender(v.id)}>{rerendering===v.id?'Queueing…':'Re-render'}</button>}{v.storage_key&&v.status==='rendered'&&<button className="secondary-button" disabled={publishing===v.id} onClick={()=>publish(v.id)}>{publishing===v.id?'Starting…':'Publish'}</button>}</div></td></tr>)}</tbody></table></div>}</div></>;
+  return <><PageHeading eyebrow="LIBRARY" title="Your videos" detail="Every video you've created, rendered and queued for publishing."/><div className="panel"><div className="panel-head"><div><h2>All videos</h2><p>{displayRows.length} videos in your library</p></div><div className="panel-actions"><button className="secondary-button" onClick={()=>window.location.reload()}><RefreshCw size={14}/> Refresh</button></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div> :displayRows.length===0?<Empty title="Your library is empty" detail="Generated videos will appear here after the first successful render."/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th><th>FILE</th><th>ACTIONS</th></tr></thead><tbody>{displayRows.map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.title || 'Roblox rant video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td><td>{v.storage_key?<span className="file-ready"><Check size={13}/> Ready</span>:'—'}</td><td><div className="asset-actions">{v.storage_key&&<button className="secondary-button" disabled={downloading===v.id} onClick={()=>download(v.id)}>{downloading===v.id?'Preparing…':'Download'}</button>}{v.voiceover_id&&['rendered','failed','expired'].includes(v.status)&&<button className="secondary-button" disabled={rerendering===v.id} onClick={()=>rerender(v.id)}>{rerendering===v.id?'Queueing…':'Re-render'}</button>}{v.storage_key&&v.status==='rendered'&&<button className="secondary-button" disabled={publishing===v.id} onClick={()=>publish(v.id)}>{publishing===v.id?'Starting…':'Publish'}</button>}</div></td></tr>)}</tbody></table></div>}</div></>;
 }
 function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows('scripts',user,refreshKey);
