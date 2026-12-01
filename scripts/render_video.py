@@ -239,6 +239,12 @@ def main():
             "-of", "default=noprint_wrappers=1:nokey=1", str(voice)
         ], text=True).strip()
         duration = max(1, float(audio_probe))
+        # Let a final Tuco cue play AFTER the narration finishes. Extend the
+        # video to the end of the longest SFX instead of clipping it at voice end.
+        output_duration = max(
+            duration,
+            max((cue["start"] + cue["duration"] for cue in selected_sfx), default=duration)
+        )
         command = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(footage_file), "-i", str(voice)]
         next_input = 2
         if music:
@@ -329,12 +335,12 @@ def main():
             filters.append(
                 f"[{input_index}:a]atrim=duration={cue['duration']},"
                 f"asetpts=PTS-STARTPTS,adelay=delays={delay_ms}:all=1,"
-                f"apad=whole_dur={duration},atrim=duration={duration},"
+                f"apad=whole_dur={output_duration},atrim=duration={output_duration},"
                 f"asetpts=PTS-STARTPTS,volume={cue['volume']}[{label}]"
             )
             audio_labels.append("[" + label + "]")
-        filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=first:dropout_transition=0[aout]")
-        command += ["-filter_complex", ";".join(filters), "-t", str(duration),
+        filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=longest:dropout_transition=0[aout]")
+        command += ["-filter_complex", ";".join(filters), "-t", str(output_duration),
                     "-map", "[vout]", "-map", "[aout]",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", "30",
                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
