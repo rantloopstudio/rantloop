@@ -57,8 +57,8 @@ def ass_escape(text):
 
 
 def make_ass(segments, destination):
-    # Two-word maximum captions, centered horizontally and raised 25% from
-    # the bottom edge. A short scale overshoot gives each caption a medium pop.
+    # Keep long words on their own; reveal the second short word at its
+    # actual timestamp so paired captions do not appear ahead of narration.
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -68,35 +68,69 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,64,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,480,1
+Style: Default,DejaVu Sans,72,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,480,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header]
-    for index in range(0, len(segments), 2):
-        group = segments[index:index + 2]
-        if not group:
-            continue
-        begin = float(group[0]["start"])
-        finish = float(group[-1]["end"])
-        if finish <= begin:
-            continue
-        caption = " ".join(ass_escape(word["text"]) for word in group).strip()
-        if not caption:
-            continue
-        # Start slightly undersized, overshoot to 110%, then settle at 100%.
-        animated_caption = (
-            r"{\an2\fscx82\fscy82\alpha&H18&"
-            r"\t(0,130,\fscx110\fscy110\alpha&H00&)"
-            r"\t(130,230,\fscx100\fscy100)}"
-            + caption
-        )
-        lines.append(
-            "Dialogue: 0," + ass_time(begin) + "," + ass_time(finish)
-            + ",Default,,0,0,480,,"
-            + animated_caption + "\n"
-        )
+
+    def clean_word(segment):
+        return str(segment.get("text", "")).strip()
+
+    def is_short(segment):
+        token = "".join(ch for ch in clean_word(segment) if ch.isalnum())
+        return 1 <= len(token) <= 4
+
+    index = 0
+    while index < len(segments):
+        first = segments[index]
+        group = [first]
+        if index + 1 < len(segments) and is_short(first) and is_short(segments[index + 1]):
+            pair_text = clean_word(first) + " " + clean_word(segments[index + 1])
+            if len(pair_text) <= 10:
+                group.append(segments[index + 1])
+
+        begin = max(0.0, float(group[0]["start"]) - 0.03)
+        finish = float(group[-1]["end"]) + 0.08
+        if finish > begin:
+            first_text = ass_escape(clean_word(group[0]))
+            # Each caption begins with a capital so no complete caption is
+            # rendered in all-lowercase; preserve the remaining source casing.
+            if first_text:
+                first_text = first_text[0].upper() + first_text[1:]
+
+            if len(group) == 2:
+                second = group[1]
+                second_text = ass_escape(clean_word(second))
+                reveal_ms = max(0, int(round((float(second["start"]) - begin) * 1000)))
+                reveal_end = reveal_ms + 65
+                second_text = (
+                    r"{\alpha&HFF&\fscx82\fscy82"
+                    + rf"\t({reveal_ms},{reveal_end},\alpha&H00&\fscx110\fscy110)"
+                    + rf"\t({reveal_end},{reveal_end + 45},\fscx100\fscy100)}"
+                    + second_text
+                )
+                caption = first_text + " " + second_text
+            else:
+                caption = first_text
+
+            if caption.strip():
+                # Fast pop: 75% -> 112% -> 100% in 125ms.
+                animated_caption = (
+                    r"{\an2\fscx75\fscy75\alpha&H10&"
+                    r"\t(0,65,\fscx112\fscy112\alpha&H00&)"
+                    r"\t(65,125,\fscx100\fscy100)}"
+                    + caption
+                )
+                lines.append(
+                    "Dialogue: 0," + ass_time(begin) + "," + ass_time(finish)
+                    + ",Default,,0,0,480,,"
+                    + animated_caption + "\n"
+                )
+
+        index += len(group)
+
     destination.write_text("".join(lines), encoding="utf-8")
 
 def callback(status, storage_key=None, error=None):
