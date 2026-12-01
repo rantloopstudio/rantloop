@@ -312,7 +312,7 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
     setSaving(provider);
     try {
       const {data}=await supabase!.auth.getSession();
-      const response=await fetch('/api/credentials',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({provider,secret})});
+      const response=await fetch(workerUrl+'/api/credentials',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({provider,secret})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'Could not save credential.');
       setValues(v=>({...v,[provider]:''}));
