@@ -23,11 +23,11 @@ Read enabled rows from this user's `public.sfx_assets`: `id`, `original_name`, `
 Read every narration sentence and classify its ending. Add a cue only when the sentence itself qualifies:
 
 1. **Vine boom:** use at least THREE per video. Place each at the END of a sentence that lands as a joke, sarcasm, funny observation, exaggerated/lmao/lol reaction, or comedic punchline. Spread them across the video; never cluster them at the beginning. If the narration has fewer than three obvious punchlines, choose the three closest humorous/ironic sentence endings rather than inventing new narration or putting cues on serious facts.
-2. **Tuco “Get out”:** place at the END of a sentence expressing strong disbelief or calling out something absurd — the meaning of “bro, what are you even on, bro, get out.” Use only when that reaction is genuinely present in the narration. Do not use it merely because a sentence describes a bad consequence, scam, shocking fact, or serious event.
+2. **Tuco “Get out”:** every script must end with the exact standalone final sentence **“Bro, get out.”** Add exactly ONE Tuco cue at the end of that final sentence. Never place Tuco anywhere else in the video.
 3. Do not place SFX on ordinary exposition, neutral transitions, serious facts, or every sentence. Do not add an opening SFX by default. Always include at least three Vine booms. Tuco remains optional and only belongs at a qualifying disbelief/dismissal sentence ending.
 4. Multiple qualifying sentences may each receive a cue. Reusing the same asset ID is allowed. Do not stack Vine boom and Tuco on the same sentence.
 5. Keep the effect at the sentence's spoken ending. Prefer exact Fish Audio word timestamps from the successful voiceover belonging to that script. Use exact Fish Audio word/caption timestamps when available. If unavailable, estimate sentence-end times proportionally from the full narration and actual voiceover duration, and mark them as estimated; never put all cues at 0 or cluster them at the start.
-6. Use Vine boom volume 0.75 and Tuco volume 0.45. Typical durations: Vine boom 0.45–0.65 seconds; Tuco 0.7–1.0 seconds. Never allow a cue to extend beyond the voiceover duration.
+6. Use Vine boom volume 0.75 and Tuco volume 0.45. Typical durations: Vine boom 0.45–0.65 seconds; Tuco 0.7–1.0 seconds. Vine booms must end within the voiceover; the final Tuco may extend beyond narration end so the complete effect plays.
 7. Before saving, validate every SFX asset ID against the enabled inventory. Never invent IDs, filenames, or storage keys.
 
 ## Supabase edit_timeline JSON
