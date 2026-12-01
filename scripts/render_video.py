@@ -163,7 +163,13 @@ def main():
             music_file = work / "music.mp3"
             download(music["storage_key"], music_file)
             command += ["-stream_loop", "-1", "-i", str(music_file)]
-        video_filter = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,ass=" + str(ass_file)
+        # Fill a 9:16 frame, then crop equally from both sides (center crop).
+        # Explicitly map only the gameplay video stream: its original audio is never used.
+        video_filter = (
+            "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+            "crop=1080:1920:(in_w-1080)/2:(in_h-1920)/2,"
+            "setsar=1,ass=" + str(ass_file)
+        )
         command += ["-t", str(duration), "-vf", video_filter, "-map", "0:v:0"]
         if music:
             command += ["-filter_complex", f"[1:a]volume={voice_volume}dB[voice];[2:a]volume={music_volume}dB[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2[aout]",
