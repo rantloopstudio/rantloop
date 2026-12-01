@@ -16,7 +16,7 @@ Do not copy their scripts, assets, or exact edits. Every cue must have a specifi
 ## Sound-effect asset inventory
 Read enabled rows from this user's `public.sfx_assets`: `id`, `original_name`, `enabled`. Use only enabled rows and the exact verified IDs below. Treat filenames as labels, not proof of actual audio content. If actual previews are unavailable, do not claim to have listened to the assets.
 
-- Vine boom: `7c180478-168d-4c0e-8b4c-0949c9479343`
+- Vine boom: `b64bf06e-2f5f-4e80-86aa-d5db2683001d`
 - Tuco “Get out”: `751528b5-bde0-413e-984c-5fbc50841e90`
 
 ## Exact cue rules
@@ -26,8 +26,8 @@ Write and number every narration sentence intentionally for the alternating Vine
 2. **Tuco “Get out”:** do NOT write “Bro, get out” or any generic reaction catchphrase into the narration. End the script on its strongest story-specific reveal, reversal, or absurd final fact — the sentence that makes the viewer THINK “bro, get out.” Add exactly ONE Tuco cue immediately AFTER that final sentence finishes. Never place Tuco anywhere else in the video.
 3. Do not place SFX on ordinary exposition, neutral transitions, serious facts, or every sentence. Do not add an opening SFX by default. Always include at least three Vine booms. Tuco is mandatory exactly once per video, after the final reveal/payoff sentence, not spoken in the script.
 4. Multiple qualifying sentences may each receive a cue. Reusing the same asset ID is allowed. Do not stack Vine boom and Tuco on the same sentence.
-5. Keep the effect at the sentence's spoken ending. Prefer exact Fish Audio word timestamps from the successful voiceover belonging to that script. Use exact Fish Audio word/caption timestamps when available. If unavailable, estimate sentence-end times proportionally from the full narration and actual voiceover duration, and mark them as estimated; never put all cues at 0 or cluster them at the start.
-6. Use Vine boom volume 0.75 and Tuco volume 0.45. Typical durations: Vine boom 0.45–0.65 seconds; Tuco 0.7–1.0 seconds. Vine booms must end within the voiceover; the final Tuco may extend beyond narration end so the complete effect plays.
+5. Store `after_text` as the exact final 3–6 spoken words of the sentence/beat that should trigger the cue, with `offset_seconds: 0.12`. The renderer matches this anchor against the exact Fish Audio word/caption timestamps at render time, so the cue lands just after the matched final word. Verify each anchor appears in that script's own captions when a voiceover exists. Do not guess or invent `start_seconds` when captions are not yet available.
+6. Use Vine boom volume 0.75 and Tuco volume 0.45. Do not set an artificial playback duration. The renderer probes each source file's actual duration and plays the entire SFX asset to its natural end, including the complete Tuco “GET OUT” reaction after narration.
 7. Before saving, validate every SFX asset ID against the enabled inventory. Never invent IDs, filenames, or storage keys.
 
 ## Supabase edit_timeline JSON
@@ -39,19 +39,20 @@ Always use exactly this shape. Meme overlays remain empty until the user explici
   "sound_effects": [
     {
       "asset_id": "UUID from enabled public.sfx_assets",
-      "start_seconds": 12.4,
-      "duration_seconds": 0.55,
+      "after_text": "exact final 3–6 words of the beat",
+      "offset_seconds": 0.12,
       "volume": 0.75
     }
   ]
 }
 ```
 
-- `start_seconds` is a non-negative number measured from the beginning of the narration audio.
-- SFX duration must be 0.1–5.0 seconds; volume must be 0.05–1.0.
+- `after_text` must match the exact final 3–6 spoken words in the narration. `offset_seconds` is the small delay after the final matched word.
+- Volume must be 0.05–1.0. Do not store `duration_seconds`; the renderer uses the complete source asset duration.
+- Write one narration sentence per paragraph/beat so the odd/even alternating rhythm is unambiguous.
 - Always include both arrays, even when empty.
 - Store UUIDs only; never filenames or storage paths.
 
 ## Existing-draft backfill
-For this user's existing `public.scripts` rows where status='draft', read the narration and update the timeline to at least three Vine booms at qualifying sentence endings, plus exactly one Tuco cue after the final story-specific reveal/payoff sentence. If a draft ends with a literal “Bro, get out” catchphrase or generic outro, remove it and rewrite only the final sentence so the story's actual reveal creates that reaction; update `closing_line` to the exact final reveal sentence and recompute `content_hash`. Set `overlays: []` for every updated row. Preserve all other script fields and do not modify non-draft scripts.
+For this user's existing `public.scripts` rows where status='draft', read the narration and update the timeline to at least three Vine booms on the required alternating odd-numbered beats, plus exactly one Tuco cue after the final story-specific reveal/payoff sentence. Store exact `after_text` anchors and `offset_seconds: 0.12` for every cue; the renderer will resolve precise timing from Fish Audio captions. If a draft ends with a literal “Bro, get out” catchphrase or generic outro, remove it and rewrite only the final sentence so the story's actual reveal creates that reaction; update `closing_line` to the exact final reveal sentence and recompute `content_hash`. Set `overlays: []` for every updated row. Preserve all other script fields and do not modify non-draft scripts.
 
