@@ -183,7 +183,9 @@ def main():
     script_rows = request_json("GET", "scripts?select=edit_timeline&id=eq."
                                 + urllib.parse.quote(video["script_id"]) + "&user_id=eq." + urllib.parse.quote(USER_ID))
     timeline = (script_rows[0].get("edit_timeline") or {}) if script_rows else {}
-    overlay_cues = timeline.get("overlays", []) if isinstance(timeline, dict) else []
+    # Meme-image overlays are intentionally paused while SFX timing is being tuned.
+    # Ignore legacy overlay cues even if an older script still contains them.
+    overlay_cues = []
     sfx_cues = timeline.get("sound_effects", []) if isinstance(timeline, dict) else []
     meme_rows = request_json("GET", "meme_assets?select=id,storage_key,original_name,content_type,use_count&user_id=eq."
                              + urllib.parse.quote(USER_ID) + "&enabled=eq.true&limit=200")
@@ -317,10 +319,14 @@ def main():
             audio_labels.append("[music]")
         for number, (cue, input_index) in enumerate(zip(selected_sfx, sfx_inputs)):
             label = "sfx" + str(number)
-            delay = cue["start"]
+            # Use an actual silent lead-in rather than offsetting audio PTS.
+            # This makes the effect's position unambiguous when amix combines
+            # it with narration/music, including on different audio timebases.
+            delay_ms = max(0, int(round(cue["start"] * 1000)))
             filters.append(
                 f"[{input_index}:a]atrim=duration={cue['duration']},"
-                f"asetpts=PTS-STARTPTS+{delay}/TB,volume={cue['volume']}[{label}]"
+                f"asetpts=PTS-STARTPTS,adelay=delays={delay_ms}:all=1,"
+                f"volume={cue['volume']}[{label}]"
             )
             audio_labels.append("[" + label + "]")
         filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=first:dropout_transition=0[aout]")
