@@ -293,12 +293,13 @@ def main():
             pos_x, pos_y = position_exprs["center"]
             label = "meme" + str(number)
             out_label = "v" + str(number)
-            # Every meme gets a fast 110% -> 100% entrance and begins fading
-            # immediately; no flashing/strobing frames are used.
+            # Fast 110% -> 100% entrance, then hold fully visible for 0.1s.
+            # Fade smoothly over the remainder of the cue; no strobing.
+            fade_duration = max(0.1, length - 0.1)
             filters.append(
                 f"[{input_index}:v]setpts=PTS-STARTPTS,"
                 f"scale=w='{target_width}*(1.10-0.10*min(t/0.12,1))':h=-1:eval=frame,"
-                f"format=rgba,fade=t=out:st=0:d={length}:alpha=1,"
+                f"format=rgba,fade=t=out:st=0.1:d={fade_duration}:alpha=1,"
                 f"setpts=PTS+{start}/TB[{label}]"
             )
             filters.append(
