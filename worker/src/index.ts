@@ -539,6 +539,51 @@ async function cleanupExpiredMedia(env: Env): Promise<void> {
   }
 }
 
+async function recoverStaleRenderJobs(env: Env): Promise<void> {
+  // GitHub Actions renders have a 25-minute hard timeout. Allow a buffer for
+  // queue delays, then fail abandoned records so they can be retried.
+  const cutoff = new Date(Date.now() - 35 * 60 * 1000).toISOString();
+  const staleJobs = await db(env, 'render_jobs?select=id,video_id&status=in.(queued,dispatched,running)&updated_at=lt.' +
+    encodeURIComponent(cutoff) + '&limit=100');
+  for (const job of staleJobs || []) {
+    await db(env, 'render_jobs?id=eq.' + encodeURIComponent(job.id) + '&status=in.(queued,dispatched,running)', {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: 'Render timed out or remained queued for more than 35 minutes.' }),
+    });
+    const videos = await db(env, 'videos?select=id,status&id=eq.' + encodeURIComponent(job.video_id));
+    if (videos?.[0] && ['queued', 'rendering'].includes(String(videos[0].status))) {
+      await db(env, 'videos?id=eq.' + encodeURIComponent(job.video_id), {
+        method: 'PATCH', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ status: 'failed', error: 'Render timed out. Use Re-render to retry this video.' }),
+      });
+    }
+  }
+
+  // Also clear abandoned reservations that crashed before a render job existed.
+  const staleVideos = await db(env, 'videos?select=id,voiceover_id&status=in.(queued,rendering)&updated_at=lt.' +
+    encodeURIComponent(cutoff) + '&limit=100');
+  for (const video of staleVideos || []) {
+    const activeJobs = await db(env, 'render_jobs?select=id&video_id=eq.' +
+      encodeURIComponent(video.id) + '&status=in.(queued,dispatched,running)&limit=1');
+    if (activeJobs?.length) continue;
+    if (video.voiceover_id) {
+      const voiceovers = await db(env, 'voiceovers?select=id,status,updated_at& id=eq.' +
+        encodeURIComponent(video.voiceover_id));
+      const voiceover = voiceovers?.[0];
+      if (voiceover?.status === 'running' && Date.parse(voiceover.updated_at || '') < Date.parse(cutoff)) {
+        await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ status: 'failed', error: 'Voiceover generation timed out.' }),
+        });
+      }
+    }
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: 'The render queue reservation timed out. Retry from the script inbox.' }),
+    });
+  }
+}
+
 function decodeBase64(value: string): Uint8Array {
   const binary = atob(value);
   const out = new Uint8Array(binary.length);
@@ -770,7 +815,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
 
 export default {
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(Promise.all([processInstagramContainers(env), cleanupExpiredMedia(env)]));
+    ctx.waitUntil(Promise.all([processInstagramContainers(env), cleanupExpiredMedia(env), recoverStaleRenderJobs(env)]));
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
