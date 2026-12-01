@@ -133,7 +133,7 @@ async function saveCredential(env: Env, userId: string, provider: string, secret
 async function uploadAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
   const kind = url.searchParams.get('kind');
   const supportedKinds = ['footage_assets', 'music_assets', 'sfx_assets', 'meme_assets'];
-  if (!supportedKinds.includes(String(kind))) return json({ error: 'Choose a supported asset library.' }, 400);
+  if (!kind || !supportedKinds.includes(kind)) return json({ error: 'Choose a supported asset library.' }, 400);
   const contentType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
   const allowed = kind === 'footage_assets'
     ? ['video/mp4', 'video/webm', 'video/quicktime']
