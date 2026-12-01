@@ -554,7 +554,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
 
   // One production video per script. Return an existing in-progress or finished
   // video instead of generating another voiceover/video on repeat clicks.
-  const existingRows = await db(env, 'videos?select=id,status,voiceover_id&user_id=eq.' +
+  const existingRows = await db(env, 'videos?select=id,status,voiceover_id,updated_at&user_id=eq.' +
     encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId) +
     '&order=created_at.desc&limit=1');
   let video = existingRows?.[0];
@@ -575,7 +575,8 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     const jobIsFresh = Boolean(activeJob && Date.parse(activeJob.updated_at || activeJob.created_at) > staleBefore);
     const voiceoverIsFresh = Boolean(linkedVoiceover?.status === 'running' &&
       Date.parse(linkedVoiceover.updated_at || linkedVoiceover.created_at) > staleBefore);
-    if (jobIsFresh || voiceoverIsFresh) {
+    const reservationIsFresh = !activeJob && Date.parse(video.updated_at || '') > staleBefore;
+    if (jobIsFresh || voiceoverIsFresh || reservationIsFresh) {
       return { video_id: video.id, status: video.status, already_exists: true };
     }
 
