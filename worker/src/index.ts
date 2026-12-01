@@ -132,11 +132,14 @@ async function saveCredential(env: Env, userId: string, provider: string, secret
 
 async function uploadAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
   const kind = url.searchParams.get('kind');
-  if (kind !== 'footage_assets' && kind !== 'music_assets') return json({ error: 'Choose footage_assets or music_assets.' }, 400);
+  const supportedKinds = ['footage_assets', 'music_assets', 'sfx_assets', 'meme_assets'];
+  if (!supportedKinds.includes(String(kind))) return json({ error: 'Choose a supported asset library.' }, 400);
   const contentType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
   const allowed = kind === 'footage_assets'
     ? ['video/mp4', 'video/webm', 'video/quicktime']
-    : ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/ogg'];
+    : kind === 'meme_assets'
+      ? ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+      : ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/ogg', 'audio/flac'];
   if (!allowed.includes(contentType)) return json({ error: 'Unsupported file type: ' + contentType }, 415);
   const maxBytes = 40 * 1024 * 1024;
   const lengthHeader = request.headers.get('Content-Length');
@@ -158,7 +161,7 @@ async function uploadAsset(request: Request, env: Env, user: User, url: URL): Pr
   try {
     const rows = await db(env, kind, {
       method: 'POST', headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ user_id: user.id, storage_key: key, original_name: originalName, enabled: true }),
+      body: JSON.stringify({ user_id: user.id, storage_key: key, original_name: originalName, enabled: true, ...(kind === 'sfx_assets' || kind === 'meme_assets' ? { content_type: contentType } : {}) }),
     });
     if (!rows?.[0]) throw new Error('Asset metadata was not saved.');
     return json({ ok: true, asset: rows[0] }, 201);
@@ -168,10 +171,25 @@ async function uploadAsset(request: Request, env: Env, user: User, url: URL): Pr
   }
 }
 
+async function getAssetFile(env: Env, user: User, kind: string, id: string): Promise<Response> {
+  if (!['sfx_assets', 'meme_assets'].includes(kind) || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: 'Invalid asset request.' }, 400);
+  const rows = await db(env, kind + '?select=id,storage_key,content_type&user_id=eq.' +
+    encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id));
+  const asset = rows?.[0];
+  if (!asset || !asset.storage_key?.startsWith('assets/' + user.id + '/' + kind + '/')) return json({ error: 'Asset not found.' }, 404);
+  const response = await b2Fetch(env, asset.storage_key, 'GET');
+  if (!response.ok) return json({ error: 'Asset file could not be loaded.' }, response.status === 404 ? 404 : 502);
+  return new Response(response.body, { headers: {
+    'Content-Type': asset.content_type || 'application/octet-stream',
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+  }});
+}
+
 async function manageAsset(env: Env, user: User, input: any): Promise<Response> {
   const kind = input.kind;
   const id = String(input.id || '');
-  if (!['footage_assets', 'music_assets'].includes(kind) || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: 'Invalid asset request.' }, 400);
+  if (!['footage_assets', 'music_assets', 'sfx_assets', 'meme_assets'].includes(kind) || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: 'Invalid asset request.' }, 400);
   const rows = await db(env, kind + '?select=id,storage_key,enabled&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(id));
   const asset = rows?.[0];
   if (!asset) return json({ error: 'Asset not found.' }, 404);
@@ -674,6 +692,11 @@ export default {
           if (secret.length < 6 || secret.length > 4096) return json({ error: 'Enter a valid credential value.' }, 400);
           await saveCredential(env, user.id, provider, secret);
           return json({ ok: true, provider, masked_hint: maskSecret(secret) });
+        }
+
+        const assetFileMatch = url.pathname.match(/^\/api\/assets\/(sfx_assets|meme_assets)\/([0-9a-f-]{36})\/file$/i);
+        if (request.method === 'GET' && assetFileMatch) {
+          return await getAssetFile(env, user, assetFileMatch[1], assetFileMatch[2]);
         }
 
         if (request.method === 'POST' && url.pathname === '/api/assets/upload') {
