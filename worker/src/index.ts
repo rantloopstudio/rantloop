@@ -407,6 +407,13 @@ async function rerenderExistingVideo(env: Env, user: User, videoId: string): Pro
       method: 'PATCH', headers: { Prefer: 'return=minimal' },
       body: JSON.stringify({ status: 'failed', error: 'Render job timed out before completion.' }),
     });
+    if (['queued', 'rendering'].includes(String(video.status))) {
+      await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+        method: 'PATCH', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ status: 'failed', error: 'The previous render timed out. Retrying now.' }),
+      });
+      video.status = 'failed';
+    }
   }
   if (!['rendered', 'failed', 'expired'].includes(String(video.status))) {
     throw new Error('This video cannot be re-rendered while its status is ' + video.status + '.');
