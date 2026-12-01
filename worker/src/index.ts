@@ -371,6 +371,71 @@ async function publishVideo(env: Env, user: User, videoId: string): Promise<any>
   return outcomes;
 }
 
+async function rerenderExistingVideo(env: Env, user: User, videoId: string): Promise<any> {
+  const videos = await db(env, 'videos?select=id,user_id,status,voiceover_id&user_id=eq.' +
+    encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
+  const video = videos?.[0];
+  if (!video) throw new Error('Video not found in your workspace.');
+  if (!video.voiceover_id) throw new Error('This video has no saved voiceover to reuse.');
+  if (!['rendered', 'failed', 'expired'].includes(String(video.status))) {
+    throw new Error('This video cannot be re-rendered while its status is ' + video.status + '.');
+  }
+  const voiceovers = await db(env, 'voiceovers?select=id,storage_key,status&user_id=eq.' +
+    encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(video.voiceover_id));
+  if (!voiceovers?.[0]?.storage_key || !String(voiceovers[0].storage_key).startsWith('voiceovers/' + user.id + '/')) {
+    throw new Error('The saved voiceover has expired or is missing. Generate a new voiceover first.');
+  }
+  const idempotencyKey = await sha256(video.id + ':rerender:' + crypto.randomUUID());
+  const jobs = await db(env, 'render_jobs', {
+    method: 'POST', headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ user_id: user.id, video_id: video.id, idempotency_key: idempotencyKey, status: 'queued' }),
+  });
+  const job = jobs?.[0];
+  if (!job?.id) throw new Error('Could not create a render job.');
+  try {
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id) + '&user_id=eq.' + encodeURIComponent(user.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'queued', storage_key: null, error: null }),
+    });
+    const owner = required(env.GITHUB_OWNER, 'GITHUB_OWNER');
+    const repository = required(env.GITHUB_REPO, 'GITHUB_REPO');
+    const workflow = env.GITHUB_WORKFLOW || 'render-video.yml';
+    const branch = env.GITHUB_BRANCH || 'main';
+    const dispatch = await fetch('https://api.github.com/repos/' + owner + '/' + repository + '/actions/workflows/' + workflow + '/dispatches', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + required(env.GITHUB_TOKEN, 'GITHUB_TOKEN'),
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Content-Type': 'application/json',
+        'User-Agent': 'RantLoop',
+      },
+      body: JSON.stringify({ ref: branch, inputs: { job_id: job.id, video_id: video.id, user_id: user.id } }),
+    });
+    if (!dispatch.ok) throw new Error('GitHub Actions dispatch failed (' + dispatch.status + '): ' + (await dispatch.text()).slice(0, 300));
+    await db(env, 'render_jobs?id=eq.' + encodeURIComponent(job.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'dispatched', attempts: 1, error: null }),
+    });
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'rendering', error: null }),
+    });
+    return { video_id: video.id, render_job_id: job.id, status: 'dispatched' };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Re-render dispatch failed.';
+    await db(env, 'render_jobs?id=eq.' + encodeURIComponent(job.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+    }).catch(() => null);
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: message.slice(0, 500) }),
+    }).catch(() => null);
+    throw error;
+  }
+}
+
 async function getVideoFile(env: Env, user: User, videoId: string): Promise<Response> {
   const rows = await db(env, 'videos?select=id,storage_key,script_id&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
   const video = rows?.[0];
@@ -626,6 +691,13 @@ export default {
         const voiceoverFileMatch = url.pathname.match(/^\/api\/voiceovers\/([0-9a-f-]{36})\/file$/i);
         if (request.method === 'GET' && voiceoverFileMatch) {
           return await getVoiceoverFile(env, user, voiceoverFileMatch[1]);
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/render') {
+          const input: any = await request.json();
+          if (!/^[0-9a-f-]{36}$/i.test(String(input.video_id || ''))) return json({ error: 'A valid video_id is required.' }, 400);
+          const result = await rerenderExistingVideo(env, user, input.video_id);
+          return json({ ok: true, ...result }, 202);
         }
 
         if (request.method === 'POST' && url.pathname === '/api/publish') {
