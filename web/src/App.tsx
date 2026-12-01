@@ -12,9 +12,9 @@ const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | un
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 const workerUrl = ((import.meta.env.VITE_WORKER_URL as string | undefined) || '').replace(/\/$/, '');
 
-type Page = 'Overview' | 'Video Library' | 'Scripts' | 'Footage Library' | 'Music Library' | 'Publishing History' | 'Settings';
+type Page = 'Overview' | 'Video Library' | 'Scripts' | 'Footage Library' | 'Music Library' | 'SFX Library' | 'Meme Library' | 'Publishing History' | 'Settings';
 type Row = Record<string, any>;
-const validPages: Page[] = ['Overview', 'Video Library', 'Scripts', 'Footage Library', 'Music Library', 'Publishing History', 'Settings'];
+const validPages: Page[] = ['Overview', 'Video Library', 'Scripts', 'Footage Library', 'Music Library', 'SFX Library', 'Meme Library', 'Publishing History', 'Settings'];
 function pageFromLocation(): Page {
   const candidate = decodeURIComponent(window.location.hash.replace(/^#\/?/, ''));
   return validPages.includes(candidate as Page) ? candidate as Page : 'Overview';
@@ -25,6 +25,8 @@ const navigation: { label: Page; icon: typeof LayoutDashboard; group: string }[]
   { label: 'Scripts', icon: FileText, group: 'WORKSPACE' },
   { label: 'Footage Library', icon: Film, group: 'ASSETS' },
   { label: 'Music Library', icon: Music2, group: 'ASSETS' },
+  { label: 'SFX Library', icon: AudioLines, group: 'ASSETS' },
+  { label: 'Meme Library', icon: Sparkles, group: 'ASSETS' },
   { label: 'Publishing History', icon: History, group: 'MANAGE' },
   { label: 'Settings', icon: Settings2, group: 'MANAGE' },
 ];
@@ -106,6 +108,8 @@ export default function App() {
         {page === 'Scripts' && <Scripts user={session.user} refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Footage Library' && <AssetLibrary user={session.user} kind="footage_assets" refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Music Library' && <AssetLibrary user={session.user} kind="music_assets" refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
+        {page === 'SFX Library' && <AssetLibrary user={session.user} kind="sfx_assets" refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
+        {page === 'Meme Library' && <AssetLibrary user={session.user} kind="meme_assets" refreshKey={refreshKey} notify={notify} onRefresh={()=>setRefreshKey(v=>v+1)}/>}
         {page === 'Publishing History' && <Publishing user={session.user} refreshKey={refreshKey}/>}
         {page === 'Settings' && <SettingsPage user={session.user} notify={notify}/>}
       </div>
@@ -281,11 +285,18 @@ function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number
       {audioUrl&&<div className="panel" style={{marginTop:16,padding:16}}><div className="panel-head"><div><h2>Voiceover preview</h2><p>Listen to your generated narration.</p></div><button className="icon-button" onClick={()=>setAudioUrl(current=>{if(current)URL.revokeObjectURL(current);return '';})} title="Close player">×</button></div><audio controls preload="metadata" src={audioUrl} style={{width:'100%'}}/></div>}
     </div></>;
 }
-function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'footage_assets'|'music_assets';refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
+function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'footage_assets'|'music_assets'|'sfx_assets'|'meme_assets';refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows(kind,user,refreshKey);
   const [uploading,setUploading]=useState(false);
   const [managing,setManaging]=useState('');
+  const [previewUrl,setPreviewUrl]=useState('');
   const footage=kind==='footage_assets';
+  const music=kind==='music_assets';
+  const sfx=kind==='sfx_assets';
+  const meme=kind==='meme_assets';
+  const title=footage?'Gameplay footage':music?'Background music':sfx?'Sound effects':'Meme images';
+  const plural=footage?'gameplay clips':music?'music tracks':sfx?'sound effects':'meme images';
+  const accept=footage?'video/mp4,video/webm,video/quicktime':music||sfx?'audio/mpeg,audio/mp4,audio/wav,audio/x-wav,audio/aac,audio/ogg,audio/flac':'image/png,image/jpeg,image/webp,image/gif';
   async function upload(file?:File) {
     if(!file)return;
     if(file.size>40*1024*1024){notify('File must be under 40 MB.');return;}
@@ -313,8 +324,18 @@ function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'f
     } catch(err){notify(err instanceof Error?err.message:'Could not update asset.');}
     finally{setManaging('');}
   }
-  const accept=footage?'video/mp4,video/webm,video/quicktime':'audio/mpeg,audio/mp4,audio/wav,audio/x-wav,audio/aac,audio/ogg';
-  return <><PageHeading eyebrow="ASSET LIBRARY" title={footage?'Gameplay footage':'Background music'} detail={footage?'Manage the gameplay clips used behind your voiceovers.':'Manage music tracks mixed quietly under each narration.'} action={<label className="primary-button upload-label"><CloudUpload size={16}/>{uploading?'Uploading…':'Upload '+(footage?'footage':'music')}<input type="file" accept={accept} disabled={uploading} onChange={e=>{const file=e.target.files?.[0];void upload(file);e.currentTarget.value='';}} hidden/></label>}/><div className="asset-summary"><div className="asset-summary-icon">{footage?<Film size={19}/>:<Music2 size={19}/>}</div><div><b>{rows.length} {footage?'gameplay clips':'music tracks'}</b><span>Stored in your private Backblaze B2 library · max 40 MB each</span></div><div className="asset-summary-right"><span className="status status-good"><i/> Upload ready when Backblaze B2 is configured</span></div></div><div className="panel"><div className="panel-head"><div><h2>{footage?'Footage collection':'Music collection'}</h2><p>Least-recently-used assets are selected first to reduce repeats.</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title={footage?'No gameplay uploaded yet':'No music uploaded yet'} detail="Upload a file to add it to your private Backblaze B2 asset library."/>:<div className="table-wrap"><table><thead><tr><th>FILE</th><th>USAGE</th><th>LAST USED</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><div className="video-name"><div className="mini-thumb">{footage?<Film size={15}/>:<Music2 size={15}/>}</div><span>{r.original_name || r.storage_key}</span></div></td><td>{r.use_count || 0} times</td><td className="muted-cell">{dateLabel(r.last_used_at)}</td><td><Status value={r.enabled?'valid':'archived'}/></td><td><div className="asset-actions"><button className="secondary-button" disabled={managing===r.id} onClick={()=>manage(r.id,'toggle',!r.enabled)}>{r.enabled?'Disable':'Enable'}</button><button className="icon-button" title="Delete asset" disabled={managing===r.id} onClick={()=>manage(r.id,'delete')}><Archive size={15}/></button></div></td></tr>)}</tbody></table></div>}</div></>;
+  async function preview(id:string) {
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const response=await fetch(workerUrl+'/api/assets/'+kind+'/'+id+'/file',{headers:{Authorization:'Bearer '+(data.session?.access_token||'')}});
+      if(!response.ok){const result=await response.json();throw new Error(result.error||'Preview unavailable.');}
+      const blob=await response.blob();
+      const nextUrl=URL.createObjectURL(blob);
+      setPreviewUrl(current=>{if(current)URL.revokeObjectURL(current);return nextUrl;});
+    } catch(err){notify(err instanceof Error?err.message:'Could not preview asset.');}
+  }
+  const Icon=footage?Film:music?Music2:sfx?AudioLines:Sparkles;
+  return <><PageHeading eyebrow="ASSET LIBRARY" title={title} detail={footage?'Manage the gameplay clips used behind your voiceovers.':music?'Manage background tracks mixed under narration.':sfx?'Upload short sound effects such as impacts, whooshes and reaction sounds.':'Upload reaction images and GIFs for timed meme overlays.'} action={<label className="primary-button upload-label"><CloudUpload size={16}/>{uploading?'Uploading…':'Upload '+(footage?'footage':music?'music':sfx?'SFX':'meme image')}<input type="file" accept={accept} disabled={uploading} onChange={e=>{const file=e.target.files?.[0];void upload(file);e.currentTarget.value='';}} hidden/></label>}/><div className="asset-summary"><div className="asset-summary-icon"><Icon size={19}/></div><div><b>{rows.length} {plural}</b><span>Private Backblaze B2 library · max 40 MB per file</span></div><div className="asset-summary-right"><span className="status status-good"><i/> Upload enabled</span></div></div><div className="panel"><div className="panel-head"><div><h2>{footage?'Footage collection':music?'Music collection':sfx?'SFX collection':'Meme collection'}</h2><p>Assets are selected from enabled files; filenames are visible to the script editor.</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title={'No '+plural+' uploaded yet'} detail={'Upload '+(sfx?'MP3/WAV audio':meme?'PNG/JPG/WebP/GIF images':footage?'gameplay video':'music audio')+' to add files to your private asset library.'}/>:<div className="table-wrap"><table><thead><tr><th>FILE</th><th>USAGE</th><th>LAST USED</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><div className="video-name"><div className="mini-thumb"><Icon size={15}/></div><span>{r.original_name || r.storage_key}</span></div></td><td>{r.use_count || 0} times</td><td className="muted-cell">{dateLabel(r.last_used_at)}</td><td><Status value={r.enabled?'valid':'archived'}/></td><td><div className="asset-actions"><button className="secondary-button" disabled={managing===r.id} onClick={()=>preview(r.id)}>Preview</button><button className="secondary-button" disabled={managing===r.id} onClick={()=>manage(r.id,'toggle',!r.enabled)}>{r.enabled?'Disable':'Enable'}</button><button className="icon-button" title="Delete asset" disabled={managing===r.id} onClick={()=>manage(r.id,'delete')}><Archive size={15}/></button></div></td></tr>)}</tbody></table></div>}</div>{previewUrl&&<div className="panel" style={{marginTop:14,padding:16}}><div className="panel-head"><div><h2>Asset preview</h2><p>Private file preview.</p></div><button className="icon-button" onClick={()=>setPreviewUrl(current=>{if(current)URL.revokeObjectURL(current);return '';})} title="Close preview">×</button></div>{meme?<img src={previewUrl} alt="Meme asset preview" style={{maxWidth:'100%',maxHeight:360,objectFit:'contain',display:'block'}}/>:<audio controls preload="metadata" src={previewUrl} style={{width:'100%'}}/>}</div>}</>;
 }
 function Publishing({user,refreshKey}:{user:User;refreshKey:number}) {
   const {rows,loading,error}=useRows('publishing_jobs',user,refreshKey);
