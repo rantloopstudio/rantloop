@@ -68,7 +68,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,72,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,8,70,70,480,1
+Style: Default,DejaVu Sans,80,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,8,70,70,480,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
