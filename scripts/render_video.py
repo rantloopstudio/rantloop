@@ -193,11 +193,20 @@ def main():
     voice_key = voice_rows[0]["storage_key"]
     captions_key = voice_key.rsplit(".", 1)[0] + ".captions.json"
 
-    settings_rows = request_json("GET", "automation_settings?select=voice_volume_db,music_volume_db&user_id=eq."
+    settings_rows = request_json("GET", "automation_settings?select=voice_volume_db,music_volume_db,master_volume_percent&user_id=eq."
                                 + urllib.parse.quote(USER_ID))
     settings = settings_rows[0] if settings_rows else {}
-    voice_volume = float(settings.get("voice_volume_db") or 0)
+    voice_volume = float(settings.get("voice_volume_db") if settings.get("voice_volume_db") is not None else 0)
     music_volume = float(settings.get("music_volume_db") if settings.get("music_volume_db") is not None else -18)
+    master_percent = min(200.0, max(50.0, float(
+        settings.get("master_volume_percent") if settings.get("master_volume_percent") is not None else 150
+    )))
+    master_gain = master_percent / 100.0
+    print(
+        f"Audio mix settings: voice={voice_volume:.1f} dB, "
+        f"music={music_volume:.1f} dB, master={master_percent:.0f}%",
+        file=sys.stderr
+    )
 
     footage_rows = request_json("GET", "footage_assets?select=id,storage_key,use_count&user_id=eq."
                                  + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
@@ -393,7 +402,14 @@ def main():
                 f"asetpts=PTS-STARTPTS,volume={cue['volume']}[{label}]"
             )
             audio_labels.append("[" + label + "]")
-        filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=longest:dropout_transition=0[aout]")
+        # Respect the user-selected dB levels without FFmpeg's default
+        # amix normalization (which divides the combined signal by input count).
+        # Apply the master gain once, then use a true-peak ceiling to avoid clipping.
+        filters.append(
+            "".join(audio_labels)
+            + f"amix=inputs={len(audio_labels)}:duration=longest:dropout_transition=0:normalize=0,"
+            + f"volume={master_gain:.3f},alimiter=limit=0.95:level=disabled[aout]"
+        )
         command += ["-filter_complex", ";".join(filters), "-t", str(output_duration),
                     "-map", "[vout]", "-map", "[aout]",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", "30",
