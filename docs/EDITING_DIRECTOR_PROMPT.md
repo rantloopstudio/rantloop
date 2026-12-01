@@ -3,69 +3,55 @@
 Use this when creating each Roblox-rant / internet-story script.
 
 ## Reference editing style
-Use the three inspected reference Shorts as directional examples:
-- RuxRants: deliberately high-density meme editing with repeated Vine booms as a recurring comedic beat. This is a valid style choice when the script's tone supports it, not merely something to avoid.
-- RoRants: gameplay plus topical visual inserts that illustrate what the narration is discussing, with occasional reaction memes.
-- SillyWilly: gameplay/character interactions carry much of the story, with very few reaction memes.
+Use the three supplied reference Shorts as directional examples:
+- RuxRants: deliberately high-density comedic editing.
+- RoRants: gameplay plus topical visual inserts and occasional reaction memes.
+- SillyWilly: gameplay/character-led storytelling with sparse reaction memes.
 
-Do not copy their scripts, assets, or exact edits. Apply the shared principle: every visual or sound cue must have a specific editorial reason.
+Do not copy their scripts, assets, or exact edits. Every cue must have a specific editorial reason.
 
-## Asset inventory (required before writing edit cues)
-Read enabled rows for this user's public.meme_assets and public.sfx_assets tables. Select only id, original_name, content_type, enabled. Use only rows where enabled=true. Treat original_name as a human-readable label, not proof of the actual media content. Never invent an asset, asset ID, filename, or storage path. If a library is empty or no asset fits, leave that cue type empty.
+## Current mode: sound effects only
+**Meme photos/GIF overlays are paused.** Always save `overlays: []`. Do not inspect, select, or place meme assets. Do not backfill meme overlays. Leave the Meme Library and its assets untouched; this is a temporary editing-mode pause, not deletion or disabling of stored files.
 
-If a supported connected tool provides the actual image/audio contents or a usable preview, inspect the media before assigning it. If only metadata/filenames are available, do not claim visual or acoustic inspection. Be conservative when a filename is ambiguous.
+## Sound-effect asset inventory
+Read enabled rows from this user's `public.sfx_assets`: `id`, `original_name`, `enabled`. Use only enabled rows and the exact verified IDs below. Treat filenames as labels, not proof of actual audio content. If actual previews are unavailable, do not claim to have listened to the assets.
 
-## Editorial rules
-- Gameplay is the default visual layer. Prefer showing the relevant Roblox scene, character interaction, or topical evidence over inserting a random reaction image.
-- Use topical images/screenshots when they help explain or prove the narration's subject.
-- Use reaction memes only when the line creates a clear reaction/punchline/contrast opportunity. Do not decorate every sentence.
-- There is no fixed meme quota or minimum frequency. The inspected references ranged from sparse reaction memes to intentionally excessive parody; choose the density that suits the story and never imitate the parody's excess by default.
-- Do not place a meme just because a certain number of seconds has passed. Place it on the exact story beat it reinforces.
-- Avoid covering important captions or obscuring the gameplay for longer than needed. Default to center for a quick reaction; use another position only when it improves clarity.
-- The renderer gives each meme a quick 110% -> 100% entrance, holds it fully visible for 0.1 seconds, then fades it smoothly over the remaining cue duration. Do not request strobing or extra flashing.
-- Sound effects should reinforce the rhythm and tone of the specific script. Sparse use is right for gameplay-led/story-led edits; repeated effects can be right for deliberately chaotic, parody-heavy edits.
-- Vine boom is allowed to recur when the reference style or joke calls for it. Treat repeated Vine booms as a deliberate comedic motif: place them on separate punchlines, reactions, or visual hits, rather than inserting them at fixed time intervals.
-- Do not impose a blanket Vine-boom ban or a blanket Vine-boom quota. Choose the density from the script's tone and the reference style. Avoid repetition only when it becomes unrelated to the joke or masks narration.
-- Never stack multiple effects on one beat unless the combination is clearly intentional. Keep effects beneath narration and avoid masking important words.
-- If no available effect clearly fits, use no SFX. Silence is preferable to a mismatched effect.
+- Vine boom: `7c180478-168d-4c0e-8b4c-0949c9479343`
+- Tuco “Get out”: `751528b5-bde0-413e-984c-5fbc50841e90`
 
-## Timing
-- All timestamps are seconds from the beginning of the narration audio.
-- Estimate cue timing from spoken word count and sentence order at approximately 2.4–2.6 words per second. These are estimates until actual generated narration timestamps are available.
-- Place a cue at the word/phrase where the reveal or reaction becomes clear, not at the beginning of a long setup sentence. Prefer slightly late over spoiling the reveal.
-- Use meme durations generally around 1.2–2.0 seconds, adjusted to the visual and joke. Use a short 0.1-second fully visible hold after the entrance, followed by the fade handled by the renderer.
-- Use SFX durations generally around 0.3–1.2 seconds, adjusted to the actual asset.
-- If timing or asset suitability is uncertain, omit the cue rather than pretending it is frame-accurate.
+## Exact cue rules
+Read every narration sentence and classify its ending. Add a cue only when the sentence itself qualifies:
+
+1. **Vine boom:** place at the END of a sentence that lands as a joke, sarcasm, funny observation, exaggerated/lmao/lol reaction, or comedic punchline. The effect should hit after the complete sentence/reveal, not at its setup or at the beginning of the video.
+2. **Tuco “Get out”:** place at the END of a sentence expressing strong disbelief or calling out something absurd — the meaning of “bro, what are you even on, bro, get out.” Use only when that reaction is genuinely present in the narration. Do not use it merely because a sentence describes a bad consequence, scam, shocking fact, or serious event.
+3. Do not place SFX on ordinary exposition, neutral transitions, serious facts, or every sentence. Do not add an opening SFX by default. If no sentence qualifies, `sound_effects` must be empty.
+4. Multiple qualifying sentences may each receive a cue. Reusing the same asset ID is allowed. Do not stack Vine boom and Tuco on the same sentence.
+5. Keep the effect at the sentence's spoken ending. Prefer exact Fish Audio word timestamps from the successful voiceover belonging to that script. If unavailable, estimate from the full narration and mark the timing as estimated; do not pretend it is frame-accurate.
+6. Use Vine boom volume 0.75 and Tuco volume 0.45. Typical durations: Vine boom 0.45–0.65 seconds; Tuco 0.7–1.0 seconds. Never allow a cue to extend beyond the voiceover duration.
+7. Before saving, validate every SFX asset ID against the enabled inventory. Never invent IDs, filenames, or storage keys.
 
 ## Supabase edit_timeline JSON
-Insert edit_timeline with each public.scripts row. Use exactly this shape:
+Always use exactly this shape. Meme overlays remain empty until the user explicitly re-enables them:
 
+```json
+{
+  "overlays": [],
+  "sound_effects": [
     {
-      "overlays": [{
-        "asset_id": "UUID from public.meme_assets",
-        "start_seconds": 12.4,
-        "duration_seconds": 1.5,
-        "position": "center",
-        "scale": 0.75
-      }],
-      "sound_effects": [{
-        "asset_id": "UUID from public.sfx_assets",
-        "start_seconds": 12.4,
-        "duration_seconds": 0.8,
-        "volume": 0.45
-      }]
+      "asset_id": "UUID from enabled public.sfx_assets",
+      "start_seconds": 12.4,
+      "duration_seconds": 0.55,
+      "volume": 0.75
     }
+  ]
+}
+```
 
-- asset_id must exactly match an enabled row from the corresponding library.
-- start_seconds must be a non-negative number.
-- duration_seconds is seconds; use 0.2–4.0 for overlays and 0.1–5.0 for sound effects.
-- position must be one of center, top, bottom, left, right.
-- scale must be between 0.25 and 0.90.
-- volume must be between 0.05 and 1.0; prefer 0.40–0.60.
-- Always include both arrays, even if empty.
-- Do not put filenames or storage keys in the timeline; use UUIDs only.
-- Verify every referenced ID exists in the current enabled inventory before inserting.
+- `start_seconds` is a non-negative number measured from the beginning of the narration audio.
+- SFX duration must be 0.1–5.0 seconds; volume must be 0.05–1.0.
+- Always include both arrays, even when empty.
+- Store UUIDs only; never filenames or storage paths.
 
 ## Existing-draft backfill
-For existing rows in public.scripts for this user where status='draft' and edit_timeline is null or both arrays are empty: read each narration and assign cues only where a specific moment and enabled asset fit. Update only edit_timeline. Preserve every non-empty timeline and never change script text, status, or other columns. Do not modify non-draft scripts. If no suitable cue exists, leave the timeline empty.
+For this user's existing `public.scripts` rows where status='draft' and the SFX array is null or empty, read the narration and add only clearly qualifying SFX cues. Set `overlays: []` for those rows. Do not overwrite a non-empty SFX timeline automatically. Preserve every other script field and do not modify non-draft scripts. If no sentence qualifies, leave `sound_effects: []`.
 
