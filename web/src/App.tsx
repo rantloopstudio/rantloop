@@ -221,8 +221,12 @@ function VideoLibrary({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:n
 }
 function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows('scripts',user,refreshKey);
+  const voiceovers=useRows('voiceovers',user,refreshKey);
+  const videos=useRows('videos',user,refreshKey);
   const [query,setQuery]=useState('');
   const [rendering,setRendering]=useState('');
+  const latestVoiceover=useMemo(()=>new Map(voiceovers.rows.map(v=>[v.script_id,v])),[voiceovers.rows]);
+  const latestVideo=useMemo(()=>new Map(videos.rows.map(v=>[v.voiceover_id,v])),[videos.rows]);
   const filtered=useMemo(()=>rows.filter(r=>(r.title+' '+r.topic+' '+r.narration).toLowerCase().includes(query.toLowerCase())),[rows,query]);
   async function archive(id:string) {
     const {error}=await supabase!.from('scripts').update({status:'archived'}).eq('id',id).eq('user_id',user.id);
@@ -236,8 +240,7 @@ function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number
       const response=await fetch(workerUrl+'/api/generate/voiceover',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({script_id:script.id})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'Could not start voiceover and render.');
-      await supabase!.from('scripts').update({status:'queued'}).eq('id',script.id).eq('user_id',user.id);
-      notify('Voiceover started. Your video is in the render queue.');
+      notify('Voiceover generated. Video rendering has been queued.');
       onRefresh();
     } catch(err) {notify(err instanceof Error?err.message:'Could not start rendering.');}
     finally {setRendering('');}
@@ -246,7 +249,7 @@ function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number
   return <><PageHeading eyebrow="CONTENT WORKSPACE" title="Script inbox" detail="Fresh drafts arrive here automatically from your daily ChatGPT research task. Review a script, then send it to production." action={<button className="primary-button" onClick={onRefresh}><RefreshCw size={15}/> Sync scripts</button>}/>
     <div className="welcome-strip"><div className="welcome-icon"><FileText size={19}/></div><div><b>Your scripts are prepared for you.</b><p>ChatGPT researches current internet culture and saves original drafts straight into this library. RantLoop reads them directly from Supabase — no in-app script-generation step.</p></div><span className="live-label"><i/> SUPABASE SYNC</span></div>
     <div className="panel"><div className="panel-head"><div><h2>Saved drafts</h2><p>{rows.length} total · {ready} ready for production</p></div><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search scripts…"/></div></div>
-      {loading?<div className="table-loading">Syncing your scripts…</div>:error?<div className="inline-error">{error}</div>:filtered.length===0?<Empty title={query?'No matching scripts':'No scripts have arrived yet'} detail={query?'Try another search term.':'Your next scheduled script batch will appear here automatically. You can refresh this page after the task runs.'}/>:<div className="script-list">{filtered.map(s=><article className="script-row" key={s.id}><div className="script-file"><FileText size={18}/></div><div className="script-content"><b>{s.title || s.topic}</b><p>{s.hook || s.narration?.slice(0,160)}</p><div className="script-meta"><span>{s.topic}</span><span>{dateLabel(s.created_at)}</span><Status value={s.status}/></div><p className="script-preview-text">{s.narration}</p></div><div className="asset-actions">{(s.status==='draft'||s.status==='approved')&&<button className="primary-button" disabled={Boolean(rendering)} onClick={()=>renderScript(s)}>{rendering===s.id?'Starting…':'Voiceover + render'}<AudioLines size={15}/></button>}{s.status!=='archived'&&s.status!=='queued'&&<button className="icon-button" title="Archive script" onClick={()=>archive(s.id)}><Archive size={16}/></button>}</div></article>)}</div>}
+      {loading?<div className="table-loading">Syncing your scripts…</div>:error?<div className="inline-error">{error}</div>:filtered.length===0?<Empty title={query?'No matching scripts':'No scripts have arrived yet'} detail={query?'Try another search term.':'Your next scheduled script batch will appear here automatically. You can refresh this page after the task runs.'}/>:<div className="script-list">{filtered.map(s=><article className="script-row" key={s.id}><div className="script-file"><FileText size={18}/></div><div className="script-content"><b>{s.title || s.topic}</b><p>{s.hook || s.narration?.slice(0,160)}</p><div className="script-meta"><span>{s.topic}</span><span>{dateLabel(s.created_at)}</span><Status value={s.status}/>{latestVoiceover.get(s.id)&&<Status value={'voiceover '+latestVoiceover.get(s.id).status}/ >}{latestVoiceover.get(s.id)&&latestVideo.get(latestVoiceover.get(s.id).id)&&<Status value={'video '+latestVideo.get(latestVoiceover.get(s.id).id).status}/>}</div><p className="script-preview-text">{s.narration}</p></div><div className="asset-actions">{(s.status==='draft'||s.status==='approved')&&<button className="primary-button" disabled={Boolean(rendering)} onClick={()=>renderScript(s)}>{rendering===s.id?'Starting…':'Voiceover + render'}<AudioLines size={15}/></button>}{s.status!=='archived'&&s.status!=='queued'&&<button className="icon-button" title="Archive script" onClick={()=>archive(s.id)}><Archive size={16}/></button>}</div></article>)}</div>}
     </div></>;
 }
 function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'footage_assets'|'music_assets';refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
