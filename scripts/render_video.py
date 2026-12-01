@@ -91,13 +91,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if len(pair_text) <= 10:
                 group.append(segments[index + 1])
 
-        begin = max(0.0, float(group[0]["start"]) - 0.03)
-        finish = float(group[-1]["end"]) + 0.08
+        begin = max(0.0, float(group[0]["start"]) - 0.02)
+        # Paired words are one event, so they share the exact same pop timing.
+        # Do not add a visual tail: end the old caption at the next group's start.
+        finish = float(group[-1]["end"])
         next_index = index + len(group)
         if next_index < len(segments):
-            # End this event exactly where the next caption begins. This avoids
-            # ASS event overlap and prevents the previous word lingering onscreen.
-            next_begin = max(0.0, float(segments[next_index]["start"]) - 0.03)
+            next_begin = max(0.0, float(segments[next_index]["start"]) - 0.02)
             finish = min(finish, next_begin)
         if finish > begin:
             first_text = ass_escape(clean_word(group[0]))
@@ -150,7 +150,7 @@ def callback(status, storage_key=None, error=None):
 
 
 def main():
-    video_rows = request_json("GET", "videos?select=id,user_id,voiceover_id,footage_asset_id,music_asset_id&user_id=eq."
+    video_rows = request_json("GET", "videos?select=id,user_id,script_id,voiceover_id,footage_asset_id,music_asset_id&user_id=eq."
                               + urllib.parse.quote(USER_ID) + "&id=eq." + urllib.parse.quote(VIDEO_ID))
     if not video_rows:
         raise RuntimeError("Video record was not found.")
@@ -180,6 +180,43 @@ def main():
                                + urllib.parse.quote(USER_ID) + "&enabled=eq.true&order=last_used_at.asc.nullsfirst&limit=1")
     music = music_rows[0] if music_rows else None
 
+    script_rows = request_json("GET", "scripts?select=edit_timeline&id=eq."
+                                + urllib.parse.quote(video["script_id"]) + "&user_id=eq." + urllib.parse.quote(USER_ID))
+    timeline = (script_rows[0].get("edit_timeline") or {}) if script_rows else {}
+    overlay_cues = timeline.get("overlays", []) if isinstance(timeline, dict) else []
+    sfx_cues = timeline.get("sound_effects", []) if isinstance(timeline, dict) else []
+    meme_rows = request_json("GET", "meme_assets?select=id,storage_key,original_name,content_type,use_count&user_id=eq."
+                             + urllib.parse.quote(USER_ID) + "&enabled=eq.true&limit=200")
+    sfx_rows = request_json("GET", "sfx_assets?select=id,storage_key,original_name,content_type,use_count&user_id=eq."
+                            + urllib.parse.quote(USER_ID) + "&enabled=eq.true&limit=200")
+    meme_by_id = {asset["id"]: asset for asset in meme_rows}
+    sfx_by_id = {asset["id"]: asset for asset in sfx_rows}
+    selected_overlays = []
+    selected_sfx = []
+    for cue in overlay_cues:
+        if not isinstance(cue, dict) or cue.get("asset_id") not in meme_by_id:
+            continue
+        try:
+            start = max(0.0, float(cue.get("start_seconds", 0)))
+            length = min(4.0, max(0.2, float(cue.get("duration_seconds", 1.4))))
+            scale = min(0.9, max(0.25, float(cue.get("scale", 0.72))))
+        except (TypeError, ValueError):
+            continue
+        selected_overlays.append({"asset": meme_by_id[cue["asset_id"]], "start": start,
+                                  "duration": length, "scale": scale,
+                                  "position": cue.get("position", "center")})
+    for cue in sfx_cues:
+        if not isinstance(cue, dict) or cue.get("asset_id") not in sfx_by_id:
+            continue
+        try:
+            start = max(0.0, float(cue.get("start_seconds", 0)))
+            length = min(5.0, max(0.1, float(cue.get("duration_seconds", 1.0))))
+            volume = min(1.0, max(0.05, float(cue.get("volume", 0.65))))
+        except (TypeError, ValueError):
+            continue
+        selected_sfx.append({"asset": sfx_by_id[cue["asset_id"]], "start": start,
+                             "duration": length, "volume": volume})
+
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         voice = work / "voice.mp3"
@@ -201,24 +238,94 @@ def main():
         ], text=True).strip()
         duration = max(1, float(audio_probe))
         command = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(footage_file), "-i", str(voice)]
+        next_input = 2
         if music:
             music_file = work / "music.mp3"
             download(music["storage_key"], music_file)
             command += ["-stream_loop", "-1", "-i", str(music_file)]
-        # Fill a 9:16 frame, then crop equally from both sides (center crop).
-        # Explicitly map only the gameplay video stream: its original audio is never used.
-        video_filter = (
-            "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-            "crop=1080:1920:(in_w-1080)/2:(in_h-1920)/2,"
-            "setsar=1,ass=" + str(ass_file)
-        )
-        command += ["-t", str(duration), "-vf", video_filter, "-map", "0:v:0"]
-        if music:
-            command += ["-filter_complex", f"[1:a]volume={voice_volume}dB[voice];[2:a]volume={music_volume}dB[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2[aout]",
-                        "-map", "[aout]"]
+            music_input = next_input
+            next_input += 1
         else:
-            command += ["-af", f"volume={voice_volume}dB", "-map", "1:a:0"]
-        command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", "30",
+            music_input = None
+
+        overlay_inputs = []
+        for number, cue in enumerate(selected_overlays):
+            asset = cue["asset"]
+            extension = Path(asset.get("original_name") or "").suffix.lower()
+            media_file = work / ("meme_" + str(number) + (extension or (".gif" if asset.get("content_type") == "image/gif" else ".png")))
+            download(asset["storage_key"], media_file)
+            if asset.get("content_type") == "image/gif":
+                command += ["-ignore_loop", "0", "-i", str(media_file)]
+            else:
+                command += ["-loop", "1", "-framerate", "30", "-i", str(media_file)]
+            overlay_inputs.append(next_input)
+            next_input += 1
+
+        sfx_inputs = []
+        for number, cue in enumerate(selected_sfx):
+            asset = cue["asset"]
+            extension = Path(asset.get("original_name") or "").suffix.lower() or ".mp3"
+            sfx_file = work / ("sfx_" + str(number) + extension)
+            download(asset["storage_key"], sfx_file)
+            command += ["-i", str(sfx_file)]
+            sfx_inputs.append(next_input)
+            next_input += 1
+
+        # The footage audio is intentionally excluded. Captions and all visual
+        # overlays are composed into a single mapped video stream.
+        filters = [
+            "[0:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+            "crop=1080:1920:(in_w-1080)/2:(in_h-1920)/2,setsar=1,ass=" + str(ass_file) + "[base]"
+        ]
+        current_video = "base"
+        position_exprs = {
+            "center": ("(W-w)/2", "(H-h)/2"),
+            "top": ("(W-w)/2", "H*0.12"),
+            "bottom": ("(W-w)/2", "H-h-220"),
+            "left": ("40", "(H-h)/2"),
+            "right": ("W-w-40", "(H-h)/2"),
+        }
+        for number, (cue, input_index) in enumerate(zip(selected_overlays, overlay_inputs)):
+            start = cue["start"]
+            length = cue["duration"]
+            end = start + length
+            target_width = int(1080 * cue["scale"])
+            pos_x, pos_y = position_exprs.get(cue["position"], position_exprs["center"])
+            label = "meme" + str(number)
+            out_label = "v" + str(number)
+            # Every meme gets a fast 110% -> 100% entrance and begins fading
+            # immediately; no flashing/strobing frames are used.
+            filters.append(
+                f"[{input_index}:v]setpts=PTS-STARTPTS,"
+                f"scale=w='min({target_width},iw)*(1.10-0.10*min(t/0.12,1))':h=-1:eval=frame,"
+                f"format=rgba,fade=t=out:st=0:d={length}:alpha=1,"
+                f"setpts=PTS+{start}/TB[{label}]"
+            )
+            filters.append(
+                f"[{current_video}][{label}]overlay=x='{pos_x}':y='{pos_y}':"
+                f"enable='between(t,{start},{end})':eof_action=pass[{out_label}]"
+            )
+            current_video = out_label
+        filters.append(f"[{current_video}]null[vout]")
+
+        audio_labels = []
+        filters.append(f"[1:a]volume={voice_volume}dB[voice]")
+        audio_labels.append("[voice]")
+        if music_input is not None:
+            filters.append(f"[{music_input}:a]volume={music_volume}dB[music]")
+            audio_labels.append("[music]")
+        for number, (cue, input_index) in enumerate(zip(selected_sfx, sfx_inputs)):
+            label = "sfx" + str(number)
+            delay = cue["start"]
+            filters.append(
+                f"[{input_index}:a]atrim=duration={cue['duration']},"
+                f"asetpts=PTS-STARTPTS+{delay}/TB,volume={cue['volume']}[{label}]"
+            )
+            audio_labels.append("[" + label + "]")
+        filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=first:dropout_transition=0[aout]")
+        command += ["-filter_complex", ";".join(filters), "-t", str(duration),
+                    "-map", "[vout]", "-map", "[aout]",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", "30",
                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
                     "-movflags", "+faststart", str(output)]
         subprocess.run(command, check=True)
@@ -233,6 +340,14 @@ def main():
     if music:
         request_json("PATCH", "music_assets?id=eq." + urllib.parse.quote(music["id"]),
                      {"use_count": int(music.get("use_count") or 0) + 1, "last_used_at": now})
+    for cue in selected_overlays:
+        asset = cue["asset"]
+        request_json("PATCH", "meme_assets?id=eq." + urllib.parse.quote(asset["id"]),
+                     {"use_count": int(asset.get("use_count") or 0) + 1, "last_used_at": now})
+    for cue in selected_sfx:
+        asset = cue["asset"]
+        request_json("PATCH", "sfx_assets?id=eq." + urllib.parse.quote(asset["id"]),
+                     {"use_count": int(asset.get("use_count") or 0) + 1, "last_used_at": now})
 
     # Persist the final state directly using the workflow's service-role DB key.
     # The callback remains a secondary notification; a misconfigured callback secret
