@@ -108,7 +108,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 second_text = (
                     r"{\alpha&HFF&\fscx82\fscy82"
                     + rf"\t({reveal_ms},{reveal_end},\alpha&H00&\fscx110\fscy110)"
-                    + rf"\t({reveal_end},{reveal_end + 45},\fscx100\fscy100)}"
+                    + rf"\t({reveal_end},{reveal_end + 45},\fscx100\fscy100)}}"
                     + second_text
                 )
                 caption = first_text + " " + second_text
