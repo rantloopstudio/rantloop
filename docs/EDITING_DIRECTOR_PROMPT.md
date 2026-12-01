@@ -1,6 +1,6 @@
 # RantLoop Editing Director Instructions
 
-Use this when creating each Roblox-rant / internet-story script.
+Use this when creating each internet-rant / storytime script with Roblox gameplay in the background.
 
 ## Reference editing style
 Use the three supplied reference Shorts as directional examples:
@@ -20,9 +20,9 @@ Read enabled rows from this user's `public.sfx_assets`: `id`, `original_name`, `
 - Tuco “Get out”: `751528b5-bde0-413e-984c-5fbc50841e90`
 
 ## Exact cue rules
-Read every narration sentence and classify its ending. Add a cue only when the sentence itself qualifies:
+Write and number every narration sentence intentionally for the alternating Vine-boom rhythm:
 
-1. **Vine boom:** use at least THREE per video. Place each at the END of a sentence that lands as a joke, sarcasm, funny observation, exaggerated/lmao/lol reaction, or comedic punchline. Spread them across the video; never cluster them at the beginning. If the narration has fewer than three obvious punchlines, choose the three closest humorous/ironic sentence endings rather than inventing new narration or putting cues on serious facts.
+1. **Default Vine-boom rhythm (user-approved):** write short, punchy, conversational sentences with one clear comedic beat per sentence. Number sentences in order. Put a Vine boom immediately after sentence 1, SKIP sentence 2, put one after sentence 3, SKIP sentence 4, then continue alternating (odd-numbered sentences get Vine booms; even-numbered sentences do not). This regular rhythm replaces subjective/random cue selection. Every odd-numbered sentence must land as a funny observation, exaggeration, sarcasm, or punchline; every even-numbered sentence should move the setup/story forward. Aim for at least three eligible odd-numbered beats. Keep vocabulary simple and sentences easy to understand on first listen. The final story-specific payoff sentence is reserved for Tuco only: never put a Vine boom on the final sentence, even if it is odd-numbered. Adjust sentence structure/count if needed so Tuco gets the final sentence alone.
 2. **Tuco “Get out”:** do NOT write “Bro, get out” or any generic reaction catchphrase into the narration. End the script on its strongest story-specific reveal, reversal, or absurd final fact — the sentence that makes the viewer THINK “bro, get out.” Add exactly ONE Tuco cue immediately AFTER that final sentence finishes. Never place Tuco anywhere else in the video.
 3. Do not place SFX on ordinary exposition, neutral transitions, serious facts, or every sentence. Do not add an opening SFX by default. Always include at least three Vine booms. Tuco is mandatory exactly once per video, after the final reveal/payoff sentence, not spoken in the script.
 4. Multiple qualifying sentences may each receive a cue. Reusing the same asset ID is allowed. Do not stack Vine boom and Tuco on the same sentence.
