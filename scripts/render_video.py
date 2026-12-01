@@ -93,6 +93,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         begin = max(0.0, float(group[0]["start"]) - 0.03)
         finish = float(group[-1]["end"]) + 0.08
+        next_index = index + len(group)
+        if next_index < len(segments):
+            # End this event exactly where the next caption begins. This avoids
+            # ASS event overlap and prevents the previous word lingering onscreen.
+            next_begin = max(0.0, float(segments[next_index]["start"]) - 0.03)
+            finish = min(finish, next_begin)
         if finish > begin:
             first_text = ass_escape(clean_word(group[0]))
             # Each caption begins with a capital so no complete caption is
@@ -101,16 +107,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 first_text = first_text[0].upper() + first_text[1:]
 
             if len(group) == 2:
-                second = group[1]
-                second_text = ass_escape(clean_word(second))
-                reveal_ms = max(0, int(round((float(second["start"]) - begin) * 1000)))
-                reveal_end = reveal_ms + 65
-                second_text = (
-                    r"{\alpha&HFF&\fscx82\fscy82"
-                    + rf"\t({reveal_ms},{reveal_end},\alpha&H00&\fscx110\fscy110)"
-                    + rf"\t({reveal_end},{reveal_end + 45},\fscx100\fscy100)}}"
-                    + second_text
-                )
+                # Both words share the same dialogue event and pop together.
+                second_text = ass_escape(clean_word(group[1]))
                 caption = first_text + " " + second_text
             else:
                 caption = first_text
