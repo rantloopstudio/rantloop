@@ -387,6 +387,26 @@ async function getVideoFile(env: Env, user: User, videoId: string): Promise<Resp
   return new Response(object.body, { headers });
 }
 
+async function getVoiceoverFile(env: Env, user: User, voiceoverId: string): Promise<Response> {
+  const rows = await db(env, 'voiceovers?select=id,storage_key&user_id=eq.' + encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(voiceoverId));
+  const voiceover = rows?.[0];
+  if (!voiceover?.storage_key || !voiceover.storage_key.startsWith('voiceovers/' + user.id + '/') || !voiceover.storage_key.endsWith('.mp3')) {
+    return json({ error: 'Voiceover audio not found.' }, 404);
+  }
+  const object = await b2Fetch(env, voiceover.storage_key, 'GET');
+  if (!object.ok || !object.body) return json({ error: 'Voiceover file is missing from Backblaze B2.' }, 404);
+  const headers = new Headers({
+    'Content-Type': 'audio/mpeg',
+    'Content-Disposition': 'inline; filename="rantloop-voiceover-' + voiceover.id + '.mp3"',
+    'Cache-Control': 'private, no-store',
+    'Accept-Ranges': 'none',
+  });
+  const size = object.headers.get('Content-Length');
+  if (size) headers.set('Content-Length', size);
+  return new Response(object.body, { headers });
+}
+
+
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -602,6 +622,10 @@ export default {
         const videoFileMatch = url.pathname.match(/^\/api\/videos\/([0-9a-f-]{36})\/file$/i);
         if (request.method === 'GET' && videoFileMatch) {
           return await getVideoFile(env, user, videoFileMatch[1]);
+        }
+        const voiceoverFileMatch = url.pathname.match(/^\/api\/voiceovers\/([0-9a-f-]{36})\/file$/i);
+        if (request.method === 'GET' && voiceoverFileMatch) {
+          return await getVoiceoverFile(env, user, voiceoverFileMatch[1]);
         }
 
         if (request.method === 'POST' && url.pathname === '/api/publish') {
