@@ -225,9 +225,24 @@ function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number
   const videos=useRows('videos',user,refreshKey);
   const [query,setQuery]=useState('');
   const [rendering,setRendering]=useState('');
+  const [audioUrl,setAudioUrl]=useState('');
+  const [audioLoading,setAudioLoading]=useState('');
   const latestVoiceover=useMemo(()=>{const map=new Map();for(const v of voiceovers.rows)if(!map.has(v.script_id))map.set(v.script_id,v);return map;},[voiceovers.rows]);
   const latestVideo=useMemo(()=>{const map=new Map();for(const v of videos.rows)if(!map.has(v.voiceover_id))map.set(v.voiceover_id,v);return map;},[videos.rows]);
   const filtered=useMemo(()=>rows.filter(r=>(r.title+' '+r.topic+' '+r.narration).toLowerCase().includes(query.toLowerCase())),[rows,query]);
+  async function listenToVoiceover(id:string) {
+    if(audioLoading)return;
+    setAudioLoading(id);
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const response=await fetch(workerUrl+'/api/voiceovers/'+id+'/file',{headers:{Authorization:'Bearer '+(data.session?.access_token||'')}});
+      if(!response.ok){const result=await response.json();throw new Error(result.error||'Could not load voiceover audio.');}
+      const blob=await response.blob();
+      const nextUrl=URL.createObjectURL(blob);
+      setAudioUrl(current=>{if(current)URL.revokeObjectURL(current);return nextUrl;});
+    } catch(err){notify(err instanceof Error?err.message:'Could not load voiceover audio.');}
+    finally{setAudioLoading('');}
+  }
   async function archive(id:string) {
     const {error}=await supabase!.from('scripts').update({status:'archived'}).eq('id',id).eq('user_id',user.id);
     if(error)notify(error.message); else {notify('Script archived.');onRefresh();}
@@ -249,7 +264,8 @@ function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number
   return <><PageHeading eyebrow="CONTENT WORKSPACE" title="Script inbox" detail="Fresh drafts arrive here automatically from your daily ChatGPT research task. Review a script, then send it to production." action={<button className="primary-button" onClick={onRefresh}><RefreshCw size={15}/> Sync scripts</button>}/>
     <div className="welcome-strip"><div className="welcome-icon"><FileText size={19}/></div><div><b>Your scripts are prepared for you.</b><p>ChatGPT researches current internet culture and saves original drafts straight into this library. RantLoop reads them directly from Supabase — no in-app script-generation step.</p></div><span className="live-label"><i/> SUPABASE SYNC</span></div>
     <div className="panel"><div className="panel-head"><div><h2>Saved drafts</h2><p>{rows.length} total · {ready} ready for production</p></div><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search scripts…"/></div></div>
-      {loading?<div className="table-loading">Syncing your scripts…</div>:error?<div className="inline-error">{error}</div>:filtered.length===0?<Empty title={query?'No matching scripts':'No scripts have arrived yet'} detail={query?'Try another search term.':'Your next scheduled script batch will appear here automatically. You can refresh this page after the task runs.'}/>:<div className="script-list">{filtered.map(s=><article className="script-row" key={s.id}><div className="script-file"><FileText size={18}/></div><div className="script-content"><b>{s.title || s.topic}</b><p>{s.hook || s.narration?.slice(0,160)}</p><div className="script-meta"><span>{s.topic}</span><span>{dateLabel(s.created_at)}</span><Status value={s.status}/>{latestVoiceover.get(s.id)&&<><span>Voiceover</span><Status value={latestVoiceover.get(s.id).status}/></>}{latestVoiceover.get(s.id)&&latestVideo.get(latestVoiceover.get(s.id).id)&&<><span>Video</span><Status value={latestVideo.get(latestVoiceover.get(s.id).id).status}/></>}</div><p className="script-preview-text">{s.narration}</p></div><div className="asset-actions">{(s.status==='draft'||s.status==='approved')&&<button className="primary-button" disabled={Boolean(rendering)} onClick={()=>renderScript(s)}>{rendering===s.id?'Starting…':'Voiceover + render'}<AudioLines size={15}/></button>}{s.status!=='archived'&&s.status!=='queued'&&<button className="icon-button" title="Archive script" onClick={()=>archive(s.id)}><Archive size={16}/></button>}</div></article>)}</div>}
+      {loading?<div className="table-loading">Syncing your scripts…</div>:error?<div className="inline-error">{error}</div>:filtered.length===0?<Empty title={query?'No matching scripts':'No scripts have arrived yet'} detail={query?'Try another search term.':'Your next scheduled script batch will appear here automatically. You can refresh this page after the task runs.'}/>:<div className="script-list">{filtered.map(s=><article className="script-row" key={s.id}><div className="script-file"><FileText size={18}/></div><div className="script-content"><b>{s.title || s.topic}</b><p>{s.hook || s.narration?.slice(0,160)}</p><div className="script-meta"><span>{s.topic}</span><span>{dateLabel(s.created_at)}</span><Status value={s.status}/>{latestVoiceover.get(s.id)&&<><span>Voiceover</span><Status value={latestVoiceover.get(s.id).status}/></>}{latestVoiceover.get(s.id)?.status==='succeeded'&&<button className="secondary-button" disabled={audioLoading===latestVoiceover.get(s.id).id} onClick={()=>listenToVoiceover(latestVoiceover.get(s.id).id)}>{audioLoading===latestVoiceover.get(s.id).id?'Loading audio…':'Load voiceover'}</button>}{latestVoiceover.get(s.id)&&latestVideo.get(latestVoiceover.get(s.id).id)&&<><span>Video</span><Status value={latestVideo.get(latestVoiceover.get(s.id).id).status}/></>}</div><p className="script-preview-text">{s.narration}</p></div><div className="asset-actions">{(s.status==='draft'||s.status==='approved')&&<button className="primary-button" disabled={Boolean(rendering)} onClick={()=>renderScript(s)}>{rendering===s.id?'Starting…':'Voiceover + render'}<AudioLines size={15}/></button>}{s.status!=='archived'&&s.status!=='queued'&&<button className="icon-button" title="Archive script" onClick={()=>archive(s.id)}><Archive size={16}/></button>}</div></article>)}</div>}
+      {audioUrl&&<div className="panel" style={{marginTop:16,padding:16}}><div className="panel-head"><div><h2>Voiceover preview</h2><p>Listen to your generated narration.</p></div><button className="icon-button" onClick={()=>setAudioUrl(current=>{if(current)URL.revokeObjectURL(current);return '';})} title="Close player">×</button></div><audio controls preload="metadata" src={audioUrl} style={{width:'100%'}}/></div>}
     </div></>;
 }
 function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'footage_assets'|'music_assets';refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
