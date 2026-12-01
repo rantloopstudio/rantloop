@@ -131,6 +131,35 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     destination.write_text("".join(lines), encoding="utf-8")
 
+def normalize_anchor_word(value):
+    return "".join(character.lower() for character in str(value) if character.isalnum())
+
+
+def resolve_caption_anchor_end(segments, anchor):
+    wanted = [normalize_anchor_word(word) for word in str(anchor).split()]
+    wanted = [word for word in wanted if word]
+    if not wanted:
+        raise RuntimeError("An SFX after_text anchor is empty.")
+
+    caption_words = []
+    for segment in segments:
+        end = float(segment["end"])
+        for word in str(segment.get("text", "")).split():
+            normalized = normalize_anchor_word(word)
+            if normalized:
+                caption_words.append((normalized, end))
+
+    match_end = None
+    width = len(wanted)
+    for start in range(len(caption_words) - width + 1):
+        if [word for word, _ in caption_words[start:start + width]] == wanted:
+            match_end = caption_words[start + width - 1][1]
+
+    if match_end is None:
+        raise RuntimeError("Could not match SFX anchor in Fish Audio captions: " + str(anchor))
+    return match_end
+
+
 def callback(status, storage_key=None, error=None):
     payload = {"job_id": JOB_ID, "status": status}
     if storage_key:
@@ -207,17 +236,28 @@ def main():
         selected_overlays.append({"asset": meme_by_id[cue["asset_id"]], "start": start,
                                   "duration": length, "scale": scale,
                                   "position": cue.get("position", "center")})
+    if not isinstance(sfx_cues, list):
+        raise RuntimeError("The script sound_effects timeline must be an array.")
     for cue in sfx_cues:
-        if not isinstance(cue, dict) or cue.get("asset_id") not in sfx_by_id:
-            continue
+        if not isinstance(cue, dict):
+            raise RuntimeError("A sound-effect cue is malformed.")
+        asset_id = cue.get("asset_id")
+        if asset_id not in sfx_by_id:
+            raise RuntimeError("Sound-effect cue references a missing or disabled asset ID: " + str(asset_id))
+        after_text = str(cue.get("after_text") or "").strip()
         try:
-            start = max(0.0, float(cue.get("start_seconds", 0)))
-            length = min(5.0, max(0.1, float(cue.get("duration_seconds", 1.0))))
+            if after_text:
+                start = None
+                offset = max(0.0, float(cue.get("offset_seconds", 0.10)))
+            else:
+                start = max(0.0, float(cue["start_seconds"]))
+                offset = 0.0
             volume = min(1.0, max(0.05, float(cue.get("volume", 0.65))))
-        except (TypeError, ValueError):
-            continue
-        selected_sfx.append({"asset": sfx_by_id[cue["asset_id"]], "start": start,
-                             "duration": length, "volume": volume})
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError("A sound-effect cue needs a valid after_text anchor or start_seconds value.")
+        selected_sfx.append({"asset": sfx_by_id[asset_id], "start": start,
+                             "after_text": after_text or None, "offset": offset,
+                             "volume": volume})
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -233,18 +273,16 @@ def main():
         if not segments:
             raise RuntimeError("No word timestamps were returned for this voiceover.")
         make_ass(segments, ass_file)
+        for cue in selected_sfx:
+            if cue["after_text"]:
+                cue["start"] = resolve_caption_anchor_end(segments, cue["after_text"]) + cue["offset"]
+        selected_sfx.sort(key=lambda cue: cue["start"])
 
         audio_probe = subprocess.check_output([
             "ffprobe", "-v", "error", "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1", str(voice)
         ], text=True).strip()
         duration = max(1, float(audio_probe))
-        # Let a final Tuco cue play AFTER the narration finishes. Extend the
-        # video to the end of the longest SFX instead of clipping it at voice end.
-        output_duration = max(
-            duration,
-            max((cue["start"] + cue["duration"] for cue in selected_sfx), default=duration)
-        )
         command = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(footage_file), "-i", str(voice)]
         next_input = 2
         if music:
@@ -275,9 +313,26 @@ def main():
             extension = Path(asset.get("original_name") or "").suffix.lower() or ".mp3"
             sfx_file = work / ("sfx_" + str(number) + extension)
             download(asset["storage_key"], sfx_file)
+            sfx_duration_probe = subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", str(sfx_file)
+            ], text=True).strip()
+            cue["duration"] = max(0.01, float(sfx_duration_probe))
             command += ["-i", str(sfx_file)]
             sfx_inputs.append(next_input)
             next_input += 1
+
+        # Play each SFX asset to its real end. duration_seconds in the timeline
+        # is a legacy hint and must never truncate a spoken reaction such as Tuco.
+        output_duration = max(
+            duration,
+            max((cue["start"] + cue["duration"] for cue in selected_sfx), default=duration)
+        )
+        print("Resolved SFX cues:", [
+            {"asset": cue["asset"].get("original_name"), "start": round(cue["start"], 3),
+             "file_duration": round(cue["duration"], 3)}
+            for cue in selected_sfx
+        ], file=sys.stderr)
 
         # The footage audio is intentionally excluded. Captions and all visual
         # overlays are composed into a single mapped video stream.
@@ -333,8 +388,7 @@ def main():
             # to the narration duration. This keeps late cues from collapsing
             # to t=0 when FFmpeg mixes streams with different input durations.
             filters.append(
-                f"[{input_index}:a]atrim=duration={cue['duration']},"
-                f"asetpts=PTS-STARTPTS,adelay=delays={delay_ms}:all=1,"
+                f"[{input_index}:a]asetpts=PTS-STARTPTS,adelay=delays={delay_ms}:all=1,"
                 f"apad=whole_dur={output_duration},atrim=duration={output_duration},"
                 f"asetpts=PTS-STARTPTS,volume={cue['volume']}[{label}]"
             )
