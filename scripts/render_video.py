@@ -323,10 +323,14 @@ def main():
             # This makes the effect's position unambiguous when amix combines
             # it with narration/music, including on different audio timebases.
             delay_ms = max(0, int(round(cue["start"] * 1000)))
+            # Delay each effect on its own audio timeline, then pad/trim it
+            # to the narration duration. This keeps late cues from collapsing
+            # to t=0 when FFmpeg mixes streams with different input durations.
             filters.append(
                 f"[{input_index}:a]atrim=duration={cue['duration']},"
                 f"asetpts=PTS-STARTPTS,adelay=delays={delay_ms}:all=1,"
-                f"volume={cue['volume']}[{label}]"
+                f"apad=whole_dur={duration},atrim=duration={duration},"
+                f"asetpts=PTS-STARTPTS,volume={cue['volume']}[{label}]"
             )
             audio_labels.append("[" + label + "]")
         filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=first:dropout_transition=0[aout]")
