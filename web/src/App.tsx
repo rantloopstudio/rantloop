@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, Session, User } from '@supabase/supabase-js';
 import {
   Activity, Archive, ArrowDownRight, ArrowUpRight, AudioLines, Check, ChevronDown,
@@ -408,16 +408,85 @@ function SettingsPage({user,notify}:{user:User;notify:(s:string)=>void}) {
   const [settings,setSettings]=useState<Row|null>(null);
   const [loading,setLoading]=useState(true);
   const [saving,setSaving]=useState(false);
-  useEffect(()=>{supabase!.from('automation_settings').select('*').eq('user_id',user.id).maybeSingle().then(({data})=>{setSettings(data||{user_id:user.id,enabled:false,auto_publish:false,daily_target:5,schedule_times:['09:00','13:00','17:00','20:00','22:00'],music_volume_db:-18,voice_volume_db:0});setLoading(false);});},[user.id]);
+  const [audioSaveStatus,setAudioSaveStatus]=useState<'saved'|'saving'|'error'>('saved');
+  const savedAudioRef=useRef('');
+  const audioSaveSequence=useRef(0);
+
+  const audioValues=(value:Row)=>({
+    voice_volume_db:Number(value.voice_volume_db ?? 0),
+    music_volume_db:Number(value.music_volume_db ?? -18),
+    master_volume_percent:Number(value.master_volume_percent ?? 150),
+  });
+
+  useEffect(()=>{
+    let live=true;
+    supabase!.from('automation_settings').select('*').eq('user_id',user.id).maybeSingle().then(({data,error})=>{
+      if(!live)return;
+      if(error){
+        setLoading(false);
+        notify('Could not load audio settings: '+error.message);
+        return;
+      }
+      const next:Row=data?{...data}:{user_id:user.id,enabled:false,auto_publish:false,daily_target:5,schedule_times:['09:00','13:00','17:00','20:00','22:00'],music_volume_db:-18,voice_volume_db:0,master_volume_percent:150};
+      Object.assign(next,audioValues(next));
+      savedAudioRef.current=JSON.stringify(audioValues(next));
+      setSettings(next);
+      setLoading(false);
+    });
+    return ()=>{live=false;};
+  },[user.id]);
+
+  // Persist audio slider changes automatically after the user stops dragging.
+  // The Save changes button remains available for any other settings on this page.
+  useEffect(()=>{
+    if(loading||!settings)return;
+    const audio=audioValues(settings);
+    const key=JSON.stringify(audio);
+    if(key===savedAudioRef.current)return;
+    const attempt=++audioSaveSequence.current;
+    setAudioSaveStatus('saving');
+    const timer=window.setTimeout(async()=>{
+      const {error}=await supabase!.from('automation_settings')
+        .update({...audio,updated_at:new Date().toISOString()})
+        .eq('user_id',user.id);
+      if(attempt!==audioSaveSequence.current)return;
+      if(error){
+        setAudioSaveStatus('error');
+        notify('Audio settings could not be saved: '+error.message);
+      }else{
+        savedAudioRef.current=key;
+        setAudioSaveStatus('saved');
+      }
+    },500);
+    return ()=>window.clearTimeout(timer);
+  },[settings?.voice_volume_db,settings?.music_volume_db,settings?.master_volume_percent,loading,user.id]);
+
   async function save() {
-    if(!settings)return;setSaving(true);
-    const {error}=await supabase!.from('automation_settings').upsert({...settings,user_id:user.id,updated_at:new Date().toISOString()},{onConflict:'user_id'});
-    setSaving(false);notify(error?error.message:'Settings saved.');
+    if(!settings)return;
+    setSaving(true);
+    const {error}=await supabase!.from('automation_settings')
+      .upsert({...settings,user_id:user.id,updated_at:new Date().toISOString()},{onConflict:'user_id'});
+    setSaving(false);
+    if(error){
+      setAudioSaveStatus('error');
+      notify(error.message);
+    }else{
+      savedAudioRef.current=JSON.stringify(audioValues(settings));
+      audioSaveSequence.current+=1;
+      setAudioSaveStatus('saved');
+      notify('Settings saved.');
+    }
   }
+
   const update=(key:string,value:any)=>setSettings(s=>s?{...s,[key]:value}:s);
   if(loading||!settings)return <div className="table-loading">Loading settings…</div>;
   return <><PageHeading eyebrow="PREFERENCES" title="Settings" detail="Manage narration, audio mix and publishing connections." action={<button className="primary-button" onClick={save} disabled={saving}>{saving?'Saving…':'Save changes'}<Check size={15}/></button>}/><div className="settings-layout"><div className="settings-main">
-    <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><AudioLines size={18}/></div><div><h2>Audio mix</h2><p>Keep narration clear while background music stays subtle.</p></div></div><div className="range-row"><div><b>Voiceover volume</b><span>{settings.voice_volume_db} dB</span></div><input type="range" min="-6" max="6" step="1" value={settings.voice_volume_db} onChange={e=>update('voice_volume_db',Number(e.target.value))}/></div><div className="range-row"><div><b>Background music volume</b><span>{settings.music_volume_db} dB</span></div><input type="range" min="-30" max="-8" step="1" value={settings.music_volume_db} onChange={e=>update('music_volume_db',Number(e.target.value))}/></div></section>
+    <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><AudioLines size={18}/></div><div><h2>Audio mix</h2><p>Adjust the voice, background music and overall output level.</p></div></div>
+      <div className="range-row"><div><b>Master volume</b><span>{Number(settings.master_volume_percent ?? 150)}%</span></div><input aria-label="Master volume" type="range" min="50" max="200" step="5" value={Number(settings.master_volume_percent ?? 150)} onChange={e=>update('master_volume_percent',Number(e.target.value))}/></div>
+      <div className="range-row"><div><b>Voiceover volume</b><span>{Number(settings.voice_volume_db)} dB</span></div><input aria-label="Voiceover volume" type="range" min="-6" max="6" step="1" value={Number(settings.voice_volume_db)} onChange={e=>update('voice_volume_db',Number(e.target.value))}/></div>
+      <div className="range-row"><div><b>Background music volume</b><span>{Number(settings.music_volume_db)} dB</span></div><input aria-label="Background music volume" type="range" min="-30" max="-8" step="1" value={Number(settings.music_volume_db)} onChange={e=>update('music_volume_db',Number(e.target.value))}/></div>
+      <div className="service-footnote"><ShieldCheck size={14}/>{audioSaveStatus==='saving'?'Audio mix auto-saving…':audioSaveStatus==='error'?'Audio mix could not be saved. Check your connection.':'Audio mix auto-saved. New settings apply to the next render.'}</div>
+    </section>
     <section className="panel settings-panel"><div className="settings-heading"><div className="settings-icon"><Sparkles size={18}/></div><div><h2>Connected services</h2><p>Fish Audio handles narration. YouTube and Instagram are used only when you choose to publish.</p></div></div><CredentialFields user={user} notify={notify}/><div className="service-footnote"><ShieldCheck size={14}/> Credentials are encrypted with AES-256-GCM before database storage and are never exposed back to the browser.</div></section>
     </div><aside className="settings-aside"><div className="panel settings-tip"><div className="tip-icon"><ShieldCheck size={19}/></div><b>Your keys stay private.</b><p>Provider secrets are never meant to be stored in browser storage or sent directly to the database from the frontend.</p></div><div className="panel settings-tip"><div className="tip-icon"><Clock3 size={19}/></div><b>Daily script delivery.</b><p>New drafts are written by your scheduled ChatGPT task and saved to the Script Inbox. Refresh to sync a batch that arrived while the app was open.</p></div></aside></div></>;
 }
