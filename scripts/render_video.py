@@ -191,13 +191,32 @@ def main():
     if music:
         request_json("PATCH", "music_assets?id=eq." + urllib.parse.quote(music["id"]),
                      {"use_count": int(music.get("use_count") or 0) + 1, "last_used_at": now})
-    callback("succeeded", final_key)
+
+    # Persist the final state directly using the workflow's service-role DB key.
+    # The callback remains a secondary notification; a misconfigured callback secret
+    # must not leave a successfully uploaded render stuck in "running".
+    request_json("PATCH", "render_jobs?id=eq." + urllib.parse.quote(JOB_ID),
+                 {"status": "succeeded", "error": None})
+    request_json("PATCH", "videos?id=eq." + urllib.parse.quote(VIDEO_ID),
+                 {"status": "rendered", "storage_key": final_key, "error": None})
+    try:
+        callback("succeeded", final_key)
+    except Exception as callback_error:
+        print("Non-fatal callback error after successful DB update:", callback_error, file=sys.stderr)
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
+        message = str(exc)[:500]
+        try:
+            request_json("PATCH", "render_jobs?id=eq." + urllib.parse.quote(JOB_ID),
+                         {"status": "failed", "error": message})
+            request_json("PATCH", "videos?id=eq." + urllib.parse.quote(VIDEO_ID),
+                         {"status": "failed", "error": message})
+        except Exception as db_error:
+            print("Could not persist render failure:", db_error, file=sys.stderr)
         try:
             callback("failed", error=exc)
         except Exception as callback_error:
