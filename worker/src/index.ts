@@ -1053,7 +1053,7 @@ export default {
           return json({ ok: true, ...result }, 202);
         }
 
-        if (request.method === 'DELETE' && /^\\/api\\/voiceovers\\/[0-9a-f-]{36}\\/i.test(url.pathname)) {
+        if (request.method === 'DELETE' && /^\/api\/voiceovers\/[0-9a-f-]{36}$/i.test(url.pathname)) {
           const voiceoverId = url.pathname.split('/')[3];
           const rows = await db(env, 'voiceovers?select=id,script_id,status,storage_key&user_id=eq.' +
             encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(voiceoverId));
