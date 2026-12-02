@@ -279,14 +279,15 @@ async function publishYoutube(env: Env, userId: string, video: any, script: any)
 
 async function createInstagramContainer(env: Env, userId: string, video: any, script: any): Promise<any> {
   const config = parseCredentialJson(await readCredential(env, userId, 'instagram'), 'Instagram');
-  if (!config.ig_user_id || !config.page_access_token) throw new Error('Instagram connection JSON needs ig_user_id and page_access_token.');
+  const accessToken = config.system_user_access_token || config.page_access_token;
+  if (!config.ig_user_id || !accessToken) throw new Error('Instagram connection needs ig_user_id and system_user_access_token.');
   const version = env.META_GRAPH_VERSION || 'v26.0';
   const videoUrl = await b2PresignedGet(env, video.storage_key);
   const form = new URLSearchParams({
     media_type: 'REELS', video_url: videoUrl,
     caption: String(script.title || 'Internet-culture rant') + ' #internetculture #memes #reels',
     share_to_feed: 'true',
-    access_token: config.page_access_token,
+    access_token: accessToken,
   });
   const response = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(config.ig_user_id) + '/media', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form,
@@ -303,7 +304,7 @@ async function processInstagramContainers(env: Env): Promise<void> {
       const config = parseCredentialJson(await readCredential(env, job.user_id, 'instagram'), 'Instagram');
       const version = env.META_GRAPH_VERSION || 'v26.0';
       const statusResponse = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(job.external_id) +
-        '?fields=status_code,status&access_token=' + encodeURIComponent(config.page_access_token));
+        '?fields=status_code,status&access_token=' + encodeURIComponent(accessToken));
       const status: any = await statusResponse.json();
       if (!statusResponse.ok) throw new Error(status?.error?.message || 'Instagram container status check failed.');
       if (status.status_code === 'ERROR' || status.status_code === 'EXPIRED') {
@@ -312,7 +313,7 @@ async function processInstagramContainers(env: Env): Promise<void> {
       if (status.status_code !== 'FINISHED') continue;
       const publishResponse = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(config.ig_user_id) + '/media_publish', {
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ creation_id: job.external_id, access_token: config.page_access_token }),
+        body: new URLSearchParams({ creation_id: job.external_id, access_token: accessToken }),
       });
       const published: any = await publishResponse.json();
       if (!publishResponse.ok || !published.id) throw new Error(published?.error?.message || 'Instagram Reel publish failed.');
