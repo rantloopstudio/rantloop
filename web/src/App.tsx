@@ -442,7 +442,7 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
         <button className="secondary-button" onClick={()=>void saveInstagram()} disabled={saving==='instagram'}>{saving==='instagram'?'Saving…':'Save Instagram connection'}</button>
         <button className="secondary-button" onClick={()=>void testInstagram()} disabled={instagramTesting}>{instagramTesting?'Testing…':'Test Instagram API (safe)'}</button>
         {instagramTestResults.length>0&&<div className="service-footnote" style={{display:'grid',gap:6}}>
-          <b>Connection test results · no posts or messages sent</b>
+          <b>Connection test results · no Reel was published and no DM was sent</b>
           {instagramTestResults.map((item,i)=><div key={i}><b>{item.status==='passed'?'✓':item.status==='failed'?'✕':'—'} {item.name}:</b> {item.detail}</div>)}
         </div>}
       </div>
