@@ -1064,9 +1064,52 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string, 
   }
 }
 
+async function autoPublishScheduled(env: Env): Promise<void> {
+  const settings = await db(env, 'automation_settings?select=user_id&enabled=eq.true&auto_publish=eq.true&limit=100');
+  for (const setting of settings || []) {
+    const user: User = { id: String(setting.user_id) };
+    try {
+      const videos = await db(env, 'videos?select=id,script_id,storage_key,status&user_id=eq.' +
+        encodeURIComponent(user.id) + '&status=eq.rendered&order=created_at.asc&limit=50');
+      let selected = false;
+      for (const video of videos || []) {
+        const jobs = await db(env, 'publishing_jobs?select=platform,status,external_id&user_id=eq.' +
+          encodeURIComponent(user.id) + '&video_id=eq.' + encodeURIComponent(video.id));
+        const succeeded = new Set((jobs || []).filter((job: any) => job.status === 'succeeded').map((job: any) => job.platform));
+        if (succeeded.has('youtube') && succeeded.has('instagram')) continue;
+        // One rendered video per scheduled slot. Existing successful jobs are idempotently skipped.
+        for (const platform of ['youtube', 'instagram'] as const) {
+          try {
+            const outcome = await publishVideo(env, user, video.id, platform);
+            console.log('Scheduled RantLoop publish', user.id, video.id, platform, outcome?.[platform]?.status || 'started');
+          } catch (error) {
+            console.error('Scheduled RantLoop publish failed', user.id, video.id, platform,
+              error instanceof Error ? error.message : String(error));
+          }
+        }
+        selected = true;
+        break;
+      }
+      if (!selected) console.log('No eligible rendered RantLoop video for scheduled publish', user.id);
+    } catch (error) {
+      console.error('Scheduled RantLoop publishing failed for user', user.id,
+        error instanceof Error ? error.message : String(error));
+    }
+  }
+}
+
 export default {
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(Promise.all([processInstagramContainers(env), cleanupExpiredMedia(env), recoverStaleRenderJobs(env)]));
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const tasks: Promise<unknown>[] = [
+      processInstagramContainers(env),
+      cleanupExpiredMedia(env),
+      recoverStaleRenderJobs(env),
+    ];
+    // Cloudflare cron is UTC: 04:30 UTC = 10:00 IST, 12:30 UTC = 18:00 IST.
+    if (controller.cron === '30 4 * * *' || controller.cron === '30 12 * * *') {
+      tasks.push(autoPublishScheduled(env));
+    }
+    ctx.waitUntil(Promise.all(tasks));
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
