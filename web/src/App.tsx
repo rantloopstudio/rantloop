@@ -385,6 +385,7 @@ function Publishing({user,refreshKey}:{user:User;refreshKey:number}) {
 }
 function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
   const [values,setValues]=useState({fish_audio:'',fish_audio_voice:'',youtube:'',instagram_ig_user_id:'',instagram_system_user_access_token:''});
+  const [youtubeConnecting,setYoutubeConnecting]=useState(false);
   const [statuses,setStatuses]=useState<Row[]>([]);
   const [saving,setSaving]=useState('');
   const [loading,setLoading]=useState(true);
@@ -415,6 +416,27 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
       notify('Credential saved securely.');
     } catch(err) {notify(err instanceof Error?err.message:'Could not save credential.');}
     finally {setSaving('');}
+  }
+  async function connectYoutube() {
+    let parsed: any;
+    try { parsed = JSON.parse(values.youtube); }
+    catch { notify('Paste the full contents of your downloaded Google OAuth JSON file first.'); return; }
+    const credentials = parsed.web || parsed.installed || parsed;
+    const clientId = String(credentials.client_id || '').trim();
+    const clientSecret = String(credentials.client_secret || '').trim();
+    if (!clientId || !clientSecret) { notify('The JSON must contain client_id and client_secret.'); return; }
+    setYoutubeConnecting(true);
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const response=await fetch(workerUrl+'/api/youtube/connect',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({client_id:clientId,client_secret:clientSecret})});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Could not start YouTube authorization.');
+      if(!result.authorization_url)throw new Error('Google authorization URL was not returned.');
+      window.location.assign(result.authorization_url);
+    } catch(err) {
+      notify(err instanceof Error?err.message:'Could not connect YouTube.');
+      setYoutubeConnecting(false);
+    }
   }
   const [instagramTesting,setInstagramTesting]=useState(false);
   const [instagramTestResults,setInstagramTestResults]=useState<Row[]>([]);
@@ -452,11 +474,11 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
   const fields=[
     {key:'fish_audio' as const,label:'Fish Audio API key',detail:'Used to generate narration',placeholder:'Paste Fish Audio API key'},
     {key:'fish_audio_voice' as const,label:'Fish Audio voice / model ID',detail:'The voice model ID to use for narration',placeholder:'Paste your Fish Audio voice ID'},
-    {key:'youtube' as const,label:'YouTube publishing connection',detail:'JSON with OAuth client_id, client_secret, refresh_token and optional privacy_status',placeholder:'{"client_id":"…","client_secret":"…","refresh_token":"…","privacy_status":"private"}',multiline:true},
+    {key:'youtube' as const,label:'YouTube publishing connection',detail:'Paste your downloaded Google OAuth client JSON, then authorize your YouTube channel. The secret is encrypted server-side.',placeholder:'Paste the full contents of your downloaded client_secret_*.json file',multiline:true},
   ];
   return <div className="credential-fields">{fields.map(field=>{
     const status=statuses.find(item=>item.provider===field.key);
-    return <div className="credential-row" key={field.key}><div className="credential-copy"><b>{field.label}</b><span>{field.detail}</span><small>{loading?'Checking…':status?('Saved · '+(status.masked_hint||'••••')+' · '+status.status):'Not connected'}</small></div><div className="credential-input">{field.multiline?<textarea rows={3} autoComplete="off" value={values[field.key]} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))} placeholder={field.placeholder}/>:<input type="password" autoComplete="off" value={values[field.key]} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))} placeholder={field.placeholder}/>}<button className="secondary-button" onClick={()=>save(field.key)} disabled={saving===field.key}>{saving===field.key?'Saving…':'Save'}</button></div></div>;
+    return <div className="credential-row" key={field.key}><div className="credential-copy"><b>{field.label}</b><span>{field.detail}</span><small>{loading?'Checking…':status?('Saved · '+(status.masked_hint||'••••')+' · '+status.status):'Not connected'}</small></div><div className="credential-input">{field.multiline?<><textarea rows={4} autoComplete="off" spellCheck={false} value={values[field.key]} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))} placeholder={field.placeholder}/><button className="secondary-button" onClick={()=>void connectYoutube()} disabled={youtubeConnecting}>{youtubeConnecting?'Opening Google…':'Connect YouTube'}</button></>:<><input type="password" autoComplete="off" value={values[field.key]} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))} placeholder={field.placeholder}/><button className="secondary-button" onClick={()=>save(field.key)} disabled={saving===field.key}>{saving===field.key?'Saving…':'Save'}</button></>}</div></div>;
   })}
     <div className="credential-row">
       <div className="credential-copy"><b>Instagram publishing connection</b><span>Enter your Instagram professional account ID and Meta System User Access Token. The token is encrypted before storage.</span><small>{loading?'Checking…':statuses.some(item=>item.provider==='instagram')?('Saved · '+(statuses.find(item=>item.provider==='instagram')?.masked_hint||'••••')+' · '+(statuses.find(item=>item.provider==='instagram')?.status||'unverified')):'Not connected'}</small></div>
