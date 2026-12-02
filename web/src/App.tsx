@@ -392,6 +392,21 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
     } catch(err) {notify(err instanceof Error?err.message:'Could not save credential.');}
     finally {setSaving('');}
   }
+  const [instagramTesting,setInstagramTesting]=useState(false);
+  const [instagramTestResults,setInstagramTestResults]=useState<Row[]>([]);
+  async function testInstagram() {
+    setInstagramTesting(true);
+    setInstagramTestResults([]);
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const response=await fetch(workerUrl+'/api/instagram/test',{method:'POST',headers:{Authorization:'Bearer '+(data.session?.access_token||'')}});
+      const result=await response.json();
+      if(!response.ok) throw new Error(result.error||'Instagram connection test failed.');
+      setInstagramTestResults(result.checks||[]);
+    } catch(err) {
+      setInstagramTestResults([{name:'Connection test',status:'failed',detail:err instanceof Error?err.message:'Could not test Instagram connection.'}]);
+    } finally {setInstagramTesting(false);}
+  }
   async function saveInstagram() {
     const igUserId=values.instagram_ig_user_id.trim();
     const token=values.instagram_system_user_access_token.trim();
@@ -425,6 +440,11 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
         <input type="text" autoComplete="off" spellCheck={false} value={values.instagram_ig_user_id} onChange={e=>setValues(v=>({...v,instagram_ig_user_id:e.target.value}))} placeholder="Instagram professional account ID"/>
         <input type="password" autoComplete="new-password" value={values.instagram_system_user_access_token} onChange={e=>setValues(v=>({...v,instagram_system_user_access_token:e.target.value}))} placeholder="Meta System User Access Token (EAA…)"/>
         <button className="secondary-button" onClick={()=>void saveInstagram()} disabled={saving==='instagram'}>{saving==='instagram'?'Saving…':'Save Instagram connection'}</button>
+        <button className="secondary-button" onClick={()=>void testInstagram()} disabled={instagramTesting}>{instagramTesting?'Testing…':'Test Instagram API (safe)'}</button>
+        {instagramTestResults.length>0&&<div className="service-footnote" style={{display:'grid',gap:6}}>
+          <b>Connection test results · no posts or messages sent</b>
+          {instagramTestResults.map((item,i)=><div key={i}><b>{item.status==='passed'?'✓':item.status==='failed'?'✕':'—'} {item.name}:</b> {item.detail}</div>)}
+        </div>}
       </div>
     </div>
   </div>;
