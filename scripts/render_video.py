@@ -123,6 +123,7 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,DejaVu Sans,80,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,576,1
+Style: CTA,DejaVu Sans,94,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,5,2,5,70,70,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -143,6 +144,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     caption_font = ImageFont.truetype(font_path, 80)
     emoji_overlays = []
 
+    # Find the fixed CTA in Fish Audio's word timestamps. CTA captions use
+    # their own larger style, centred on both axes.
+    cta_tokens = ["want", "to", "make", "such", "roblox", "rant", "videos",
+                  "on", "autopilot", "comment", "roblox"]
+    flattened = []
+    for segment_index, segment in enumerate(segments):
+        for token in str(segment.get("text", "")).split():
+            normalized = normalize_anchor_word(token)
+            if normalized:
+                flattened.append((normalized, segment_index))
+    cta_segment_start = cta_segment_end = None
+    for token_start in range(len(flattened) - len(cta_tokens) + 1):
+        window = flattened[token_start:token_start + len(cta_tokens)]
+        if [token for token, _ in window] == cta_tokens:
+            cta_segment_start = window[0][1]
+            cta_segment_end = window[-1][1]
+            break
+
     def caption_word(segment):
         return normalize_anchor_word(segment.get("text", ""))
 
@@ -157,9 +176,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     while index < len(segments):
         first = segments[index]
         group = [first]
+        is_cta = cta_segment_start is not None and cta_segment_start <= index <= cta_segment_end
         if index + 1 < len(segments) and is_short(first) and is_short(segments[index + 1]):
+            next_is_cta = cta_segment_start is not None and cta_segment_start <= index + 1 <= cta_segment_end
             pair_text = clean_word(first) + " " + clean_word(segments[index + 1])
-            if len(pair_text) <= 10:
+            if next_is_cta == is_cta and len(pair_text) <= 10:
                 group.append(segments[index + 1])
 
         begin = max(0.0, float(group[0]["start"]) - 0.02)
@@ -170,20 +191,25 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             finish = min(finish, next_begin)
         if finish > begin:
             display_words = [clean_word(segment) for segment in group]
+            if is_cta:
+                display_words = ["ROBLOX" if normalize_anchor_word(word) == "roblox" else word
+                                 for word in display_words]
             if display_words and display_words[0]:
                 display_words[0] = display_words[0][0].upper() + display_words[0][1:]
             caption = " ".join(ass_escape(word) for word in display_words)
+            style_name = "CTA" if is_cta else "Default"
 
             if caption.strip():
+                alignment_override = r"\an5" if is_cta else r"\an2"
                 animated_caption = (
-                    r"{\an2\fscx75\fscy75\alpha&H10&"
+                    "{" + alignment_override + r"\fscx75\fscy75\alpha&H10&"
                     r"\t(0,65,\fscx112\fscy112\alpha&H00&)"
                     r"\t(65,125,\fscx100\fscy100)}"
                     + caption
                 )
                 lines.append(
                     "Dialogue: 0," + ass_time(begin) + "," + ass_time(finish)
-                    + ",Default,,0,0,0,,"
+                    + "," + style_name + ",,0,0,0,,"
                     + animated_caption + "\n"
                 )
 
