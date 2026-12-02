@@ -218,47 +218,6 @@ async function finishYoutubeOAuth(request: Request, env: Env): Promise<Response>
   return Response.redirect(new URL('/?youtube_connected=1', request.url), 302);
 }
 
-async function uploadAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
-  const kind = url.searchParams.get('kind');
-  const supportedKinds = ['footage_assets', 'music_assets', 'sfx_assets', 'meme_assets'];
-  if (!kind || !supportedKinds.includes(kind)) return json({ error: 'Choose a supported asset library.' }, 400);
-  const contentType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
-  const allowed = kind === 'footage_assets'
-    ? ['video/mp4', 'video/webm', 'video/quicktime']
-    : kind === 'meme_assets'
-      ? ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
-      : ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/ogg', 'audio/flac'];
-  if (!allowed.includes(contentType)) return json({ error: 'Unsupported file type: ' + contentType }, 415);
-  const maxBytes = 40 * 1024 * 1024;
-  const lengthHeader = request.headers.get('Content-Length');
-  if (lengthHeader && Number(lengthHeader) > maxBytes) return json({ error: 'Upload must be under 40 MB.' }, 413);
-  if (!request.body) return json({ error: 'Upload body is empty.' }, 400);
-  const originalName = (url.searchParams.get('name') || 'upload').slice(0, 180);
-  const safeName = originalName.normalize('NFKC').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '').slice(-100) || 'upload';
-  const key = 'assets/' + user.id + '/' + kind + '/' + crypto.randomUUID() + '-' + safeName;
-  let uploadedBytes = 0;
-  const limitedBody = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      uploadedBytes += chunk.byteLength;
-      if (uploadedBytes > maxBytes) throw new Error('Upload must be under 40 MB.');
-      controller.enqueue(chunk);
-    },
-  }));
-  const bytes = await new Response(limitedBody).arrayBuffer();
-  await b2Put(env, key, bytes, contentType);
-  try {
-    const rows = await db(env, kind, {
-      method: 'POST', headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ user_id: user.id, storage_key: key, original_name: originalName, enabled: true, ...(kind === 'sfx_assets' || kind === 'meme_assets' ? { content_type: contentType } : {}) }),
-    });
-    if (!rows?.[0]) throw new Error('Asset metadata was not saved.');
-    return json({ ok: true, asset: rows[0] }, 201);
-  } catch (error) {
-    await b2Delete(env, key).catch(() => null);
-    throw error;
-  }
-}
-
 async function multipartAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
   const kind = url.searchParams.get('kind') || '';
   const action = url.searchParams.get('action') || '';
@@ -1276,10 +1235,6 @@ export default {
 
         if (request.method === 'POST' && url.pathname === '/api/assets/multipart') {
           return await multipartAsset(request, env, user, url);
-        }
-
-        if (request.method === 'POST' && url.pathname === '/api/assets/upload') {
-          return await uploadAsset(request, env, user, url);
         }
 
         if (request.method === 'POST' && url.pathname === '/api/assets/manage') {
