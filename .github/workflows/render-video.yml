@@ -35,7 +35,10 @@ jobs:
       - name: Install FFmpeg and AWS CLI
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg awscli fonts-noto-color-emoji
+          sudo apt-get install -y ffmpeg awscli fonts-noto-color-emoji fonts-symbola
+          fc-cache -f
+          fc-match 'DejaVu Sans:charset=1f62d'
+          fc-match 'DejaVu Sans:charset=1f64f'
       - name: Render vertical video
         env:
           JOB_ID: ${{ inputs.job_id }}
