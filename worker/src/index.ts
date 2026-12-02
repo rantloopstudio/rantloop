@@ -300,7 +300,7 @@ async function createInstagramContainer(env: Env, userId: string, video: any, sc
 async function testInstagramConnection(env: Env, userId: string): Promise<any> {
   const config = parseCredentialJson(await readCredential(env, userId, 'instagram'), 'Instagram');
   const accessToken = config.system_user_access_token || config.page_access_token;
-  if (!/^\\d+$/.test(String(config.ig_user_id || '')) || !accessToken) throw new Error('Instagram connection needs a numeric ig_user_id and access token.');
+  if (!/^\d+$/.test(String(config.ig_user_id || '')) || !accessToken) throw new Error('Instagram connection needs a numeric ig_user_id and access token.');
   const version = env.META_GRAPH_VERSION || 'v26.0';
   const base = 'https://graph.facebook.com/' + version + '/';
   async function graph(path: string, method: 'GET' | 'POST' = 'GET', params?: URLSearchParams): Promise<any> {
