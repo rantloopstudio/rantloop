@@ -392,8 +392,7 @@ def main():
         segments = json.loads(captions_file.read_text(encoding="utf-8"))
         if not segments:
             raise RuntimeError("No word timestamps were returned for this voiceover.")
-        emoji_cues = timeline.get("caption_emojis", []) if isinstance(timeline, dict) else []
-        emoji_overlays = make_ass(segments, ass_file, emoji_cues)
+        emoji_overlays = make_ass(segments, ass_file, [])
         for cue in selected_sfx:
             if cue["after_text"]:
                 cue["start"] = resolve_caption_anchor_end(segments, cue["after_text"]) + cue["offset"]
