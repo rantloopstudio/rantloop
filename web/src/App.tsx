@@ -396,7 +396,7 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
     const igUserId=values.instagram_ig_user_id.trim();
     const token=values.instagram_system_user_access_token.trim();
     if(!igUserId || !token){notify('Enter both the Instagram user ID and system-user access token.');return;}
-    if(!/^\\d+$/.test(igUserId)){notify('Instagram user ID should contain digits only.');return;}
+    if(!/^\d+$/.test(igUserId)){notify('Instagram user ID should contain digits only.');return;}
     setSaving('instagram');
     try {
       const {data}=await supabase!.auth.getSession();
