@@ -64,8 +64,8 @@ def twemoji_asset_name(emoji):
     return "-".join(codepoints) + ".png"
 
 
-def make_emoji_overlay(emoji, x, destination):
-    # Use a colour PNG overlay rather than a glyph in ASS/libass subtitles.
+def make_emoji_overlay(emoji, destination):
+    # Save only the transparent emoji sprite; FFmpeg handles its animated pop.
     asset_url = (
         "https://cdn.jsdelivr.net/gh/jdecked/twemoji@v16.0.1/assets/72x72/"
         + twemoji_asset_name(emoji)
@@ -73,11 +73,7 @@ def make_emoji_overlay(emoji, x, destination):
     with urllib.request.urlopen(asset_url, timeout=30) as response:
         emoji_image = Image.open(BytesIO(response.read())).convert("RGBA")
     emoji_image = emoji_image.resize((84, 84), Image.Resampling.LANCZOS)
-    frame = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-    # Captions are bottom-aligned with a 576px bottom margin. Align the
-    # emoji to the caption line and place it immediately after its word.
-    frame.alpha_composite(emoji_image, (max(0, min(996, int(round(x)))), 1250))
-    frame.save(destination, format="PNG")
+    emoji_image.save(destination, format="PNG")
 
 
 def make_ass(segments, destination, emoji_cues=None):
@@ -168,7 +164,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     prefix = " ".join(display_words[:word_index])
                     prefix_width = caption_font.getlength(prefix + (" " if prefix else ""))
                     word_width = caption_font.getlength(display_words[word_index])
-                    emoji_x = left + prefix_width + word_width + 8
+                    # Put the emoji after the WHOLE caption phrase, never
+                    # between words. All words in this caption group appear together.
+                    emoji_x = min(980, left + total_width + 12)
                     emoji_overlays.append({
                         "emoji": emoji,
                         "x": emoji_x,
@@ -385,7 +383,7 @@ def main():
         emoji_inputs = []
         for number, cue in enumerate(emoji_overlays):
             emoji_file = work / ("caption_emoji_" + str(number) + ".png")
-            make_emoji_overlay(cue["emoji"], cue["x"], emoji_file)
+            make_emoji_overlay(cue["emoji"], emoji_file)
             command += ["-loop", "1", "-framerate", "30", "-i", str(emoji_file)]
             emoji_inputs.append(next_input)
             next_input += 1
@@ -443,11 +441,15 @@ def main():
             end = cue["end"]
             label = "emoji" + str(number)
             out_label = "ve" + str(number)
+            x = int(round(cue["x"]))
             filters.append(
-                f"[{input_index}:v]format=rgba,setpts=PTS-STARTPTS+{start}/TB[{label}]"
+                f"[{input_index}:v]format=rgba,"
+                f"scale=w='84*(0.68+0.32*min(max((t-{start})/0.10,0),1))':"
+                f"h='84*(0.68+0.32*min(max((t-{start})/0.10,0),1))':eval=frame,"
+                f"setpts=PTS-STARTPTS+{start}/TB[{label}]"
             )
             filters.append(
-                f"[{current_video}][{label}]overlay=x=0:y=0:"
+                f"[{current_video}][{label}]overlay=x={x}:y=1250:"
                 f"enable='between(t,{start},{end})':eof_action=pass[{out_label}]"
             )
             current_video = out_label
