@@ -517,7 +517,7 @@ async function processInstagramContainers(env: Env): Promise<void> {
   }
 }
 
-async function publishVideo(env: Env, user: User, videoId: string): Promise<any> {
+async function publishVideo(env: Env, user: User, videoId: string, selectedPlatform: 'youtube' | 'instagram'): Promise<any> {
   const videos = await db(env, 'videos?select=id,user_id,script_id,storage_key,status&user_id=eq.' +
     encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
   const video = videos?.[0];
@@ -527,7 +527,7 @@ async function publishVideo(env: Env, user: User, videoId: string): Promise<any>
   const script = scripts?.[0];
   if (!script) throw new Error('The source script for this video could not be found.');
   const outcomes: any = {};
-  for (const platform of ['youtube', 'instagram']) {
+  for (const platform of [selectedPlatform]) {
     const existing = await db(env, 'publishing_jobs?select=id,status,external_id&user_id=eq.' +
       encodeURIComponent(user.id) + '&video_id=eq.' + encodeURIComponent(video.id) + '&platform=eq.' + platform);
     let job = existing?.[0];
@@ -1144,7 +1144,8 @@ export default {
         if (request.method === 'POST' && url.pathname === '/api/publish') {
           const input: any = await request.json();
           if (!/^[0-9a-f-]{36}$/i.test(String(input.video_id || ''))) return json({ error: 'A valid video_id is required.' }, 400);
-          const results = await publishVideo(env, user, input.video_id);
+          if (!['youtube', 'instagram'].includes(String(input.platform || ''))) return json({ error: 'Choose youtube or instagram as the publishing platform.' }, 400);
+          const results = await publishVideo(env, user, input.video_id, input.platform);
           return json({ ok: true, results }, 202);
         }
 
