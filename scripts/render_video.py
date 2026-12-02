@@ -6,7 +6,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 from io import BytesIO
-from PIL import Image, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -83,18 +83,52 @@ APPLE_EMOJI_ASSETS = {
 }
 
 
+FAILED_EMOJI_ASSETS = set()
+
+
 def make_emoji_overlay(emoji, destination):
-    # Apple-vendor PNG artwork sourced from Emojipedia's Apple emoji pages.
+    # Prefer the Apple-vendor PNG, but never let a third-party image outage
+    # abort an otherwise valid render. Symbola is installed in the render job
+    # and provides a local, non-Android glyph fallback.
     asset_url = APPLE_EMOJI_ASSETS.get(emoji)
-    if not asset_url:
-        raise ValueError(f"No approved Apple emoji asset configured for {emoji!r}")
-    request = urllib.request.Request(
-        asset_url, headers={"User-Agent": "RantLoop-Renderer/1.0"}
+    if asset_url and asset_url not in FAILED_EMOJI_ASSETS:
+        request = urllib.request.Request(
+            asset_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; RantLoop-Renderer/1.0)",
+                "Referer": "https://emojipedia.org/",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=12) as response:
+                emoji_image = Image.open(BytesIO(response.read())).convert("RGBA")
+            emoji_image = emoji_image.resize((96, 96), Image.Resampling.LANCZOS)
+            emoji_image.save(destination, format="PNG")
+            return
+        except Exception as error:
+            FAILED_EMOJI_ASSETS.add(asset_url)
+            print(
+                f"Apple emoji asset unavailable for {emoji!r} ({error}); "
+                "using local Symbola fallback.",
+                file=sys.stderr,
+            )
+
+    font_path = subprocess.check_output(
+        ["fc-match", "-f", "%{file}", "Symbola"], text=True
+    ).strip()
+    font = ImageFont.truetype(font_path, 100)
+    canvas = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    bounds = draw.textbbox((0, 0), emoji, font=font, embedded_color=True)
+    width, height = bounds[2] - bounds[0], bounds[3] - bounds[1]
+    draw.text(
+        ((128 - width) / 2 - bounds[0], (128 - height) / 2 - bounds[1]),
+        emoji,
+        font=font,
+        embedded_color=True,
+        fill=(255, 255, 255, 255),
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        emoji_image = Image.open(BytesIO(response.read())).convert("RGBA")
-    emoji_image = emoji_image.resize((96, 96), Image.Resampling.LANCZOS)
-    emoji_image.save(destination, format="PNG")
+    canvas.resize((96, 96), Image.Resampling.LANCZOS).save(destination, format="PNG")
 
 
 def make_ass(segments, destination, emoji_cues=None):
