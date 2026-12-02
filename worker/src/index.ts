@@ -302,6 +302,8 @@ async function processInstagramContainers(env: Env): Promise<void> {
   for (const job of jobs || []) {
     try {
       const config = parseCredentialJson(await readCredential(env, job.user_id, 'instagram'), 'Instagram');
+      const accessToken = config.system_user_access_token || config.page_access_token;
+      if (!accessToken) throw new Error('Instagram connection is missing system_user_access_token.');
       const version = env.META_GRAPH_VERSION || 'v26.0';
       const statusResponse = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(job.external_id) +
         '?fields=status_code,status&access_token=' + encodeURIComponent(accessToken));
