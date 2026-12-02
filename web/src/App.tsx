@@ -229,16 +229,18 @@ function VideoLibrary({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:n
     } catch(err){notify(err instanceof Error?err.message:'Could not re-render video.');}
     finally{setRerendering('');}
   }
-  async function publish(id:string) {
-    setPublishing(id);
+  async function publish(id:string, platform:'youtube'|'instagram') {
+    const actionKey=id+':'+platform;
+    setPublishing(actionKey);
     try {
       const {data}=await supabase!.auth.getSession();
-      const response=await fetch(workerUrl+'/api/publish',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({video_id:id})});
+      const response=await fetch(workerUrl+'/api/publish',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({video_id:id,platform})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'Publishing failed.');
-      const statuses=Object.entries(result.results||{}).map(([platform,value]:[string,any])=>platform+': '+value.status+(value.error?' — '+value.error:''));
-      notify(statuses.join(' · ')||'Publishing jobs started.');onRefresh();
-    } catch(err){notify(err instanceof Error?err.message:'Could not publish video.');}
+      const outcome=result.results?.[platform];
+      notify((platform==='youtube'?'YouTube':'Instagram')+': '+(outcome?.status||'started')+(outcome?.error?' — '+outcome.error:''));
+      onRefresh();
+    } catch(err){notify(err instanceof Error?err.message:'Could not publish to '+platform+'.');}
     finally{setPublishing('');}
   }
   async function download(id:string) {
@@ -251,7 +253,7 @@ function VideoLibrary({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:n
     } catch(err){notify(err instanceof Error?err.message:'Could not download video.');}
     finally{setDownloading('');}
   }
-  return <><PageHeading eyebrow="LIBRARY" title="Your videos" detail="Every video you've created, rendered and queued for publishing."/><div className="panel"><div className="panel-head"><div><h2>All videos</h2><p>{displayRows.length} videos in your library</p></div><div className="panel-actions"><button className="secondary-button" onClick={()=>window.location.reload()}><RefreshCw size={14}/> Refresh</button></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div> :displayRows.length===0?<Empty title="Your library is empty" detail="Generated videos will appear here after the first successful render."/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th><th>FILE</th><th>ACTIONS</th></tr></thead><tbody>{displayRows.map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.title || 'RantLoop video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td><td>{v.storage_key?<span className="file-ready"><Check size={13}/> Ready</span>:'—'}</td><td><div className="asset-actions">{v.storage_key&&<button className="secondary-button" disabled={downloading===v.id} onClick={()=>download(v.id)}>{downloading===v.id?'Preparing…':'Download'}</button>}{v.voiceover_id&&['rendered','failed','expired'].includes(v.status)&&<button className="secondary-button" disabled={rerendering===v.id} onClick={()=>rerender(v.id)}>{rerendering===v.id?'Queueing…':'Re-render'}</button>}{v.storage_key&&v.status==='rendered'&&<button className="secondary-button" disabled={publishing===v.id} onClick={()=>publish(v.id)}>{publishing===v.id?'Starting…':'Publish'}</button>}</div></td></tr>)}</tbody></table></div>}</div></>;
+  return <><PageHeading eyebrow="LIBRARY" title="Your videos" detail="Every video you've created, rendered and queued for publishing."/><div className="panel"><div className="panel-head"><div><h2>All videos</h2><p>{displayRows.length} videos in your library</p></div><div className="panel-actions"><button className="secondary-button" onClick={()=>window.location.reload()}><RefreshCw size={14}/> Refresh</button></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div> :displayRows.length===0?<Empty title="Your library is empty" detail="Generated videos will appear here after the first successful render."/>:<div className="table-wrap"><table><thead><tr><th>VIDEO</th><th>STATUS</th><th>CREATED</th><th>FILE</th><th>ACTIONS</th></tr></thead><tbody>{displayRows.map(v=><tr key={v.id}><td><div className="video-name"><div className="mini-thumb"><Video size={15}/></div><span>{v.scripts?.title || v.title || 'RantLoop video'}</span></div></td><td><Status value={v.status}/></td><td className="muted-cell">{dateLabel(v.created_at)}</td><td>{v.storage_key?<span className="file-ready"><Check size={13}/> Ready</span>:'—'}</td><td><div className="asset-actions">{v.storage_key&&<button className="secondary-button" disabled={downloading===v.id} onClick={()=>download(v.id)}>{downloading===v.id?'Preparing…':'Download'}</button>}{v.voiceover_id&&['rendered','failed','expired'].includes(v.status)&&<button className="secondary-button" disabled={rerendering===v.id} onClick={()=>rerender(v.id)}>{rerendering===v.id?'Queueing…':'Re-render'}</button>}{v.storage_key&&v.status==='rendered'&&<><button className="secondary-button" disabled={!!publishing} onClick={()=>publish(v.id,'youtube')}>{publishing===v.id+':youtube'?'Sending…':'Publish YouTube'}</button><button className="secondary-button" disabled={!!publishing} onClick={()=>publish(v.id,'instagram')}>{publishing===v.id+':instagram'?'Sending…':'Publish Instagram'}</button></>}</div></td></tr>)}</tbody></table></div>}</div></>;
 }
 function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows('scripts',user,refreshKey);
