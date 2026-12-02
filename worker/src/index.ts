@@ -317,9 +317,9 @@ async function testInstagramConnection(env: Env, userId: string): Promise<any> {
   let media: any = null;
   let profileOk = false;
   try {
-    const profile = await graph(encodeURIComponent(config.ig_user_id) + '?fields=id,username,account_type');
+    const profile = await graph(encodeURIComponent(config.ig_user_id) + '?fields=id,username');
     profileOk = true;
-    checks.push({ name: 'Account access', status: 'passed', detail: '@' + (profile.username || 'connected') + ' · ' + (profile.account_type || 'professional account') });
+    checks.push({ name: 'Account access', status: 'passed', detail: '@' + (profile.username || 'connected') + ' · account profile is readable' });
   } catch (error) { checks.push({ name: 'Account access', status: 'failed', detail: error instanceof Error ? error.message : 'Could not read Instagram profile.' }); }
   try {
     media = await graph(encodeURIComponent(config.ig_user_id) + '/media?fields=id,media_type&limit=1');
