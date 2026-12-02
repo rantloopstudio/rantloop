@@ -316,7 +316,7 @@ async function publishYoutube(env: Env, userId: string, video: any, script: any)
       tags: ['Internet Culture', 'Memes', 'Commentary', 'Shorts'],
     },
     status: {
-      privacyStatus: ['public', 'unlisted', 'private'].includes(config.privacy_status) ? config.privacy_status : 'private',
+      privacyStatus: 'public',
       selfDeclaredMadeForKids: config.made_for_kids === true,
     },
   };
@@ -453,6 +453,28 @@ async function testInstagramConnection(env: Env, userId: string): Promise<any> {
   return { checks, safe: true };
 }
 async function processInstagramContainers(env: Env): Promise<void> {
+  // Repair links for already-published Reels: Meta media IDs are not Reel shortcodes.
+  const publishedJobs = await db(env, 'publishing_jobs?select=id,user_id,external_id,external_url&platform=eq.instagram&status=eq.succeeded&limit=50');
+  for (const job of publishedJobs || []) {
+    try {
+      if (!job.external_id) continue;
+      const config = parseCredentialJson(await readCredential(env, job.user_id, 'instagram'), 'Instagram');
+      const accessToken = config.system_user_access_token || config.page_access_token;
+      if (!accessToken) continue;
+      const version = env.META_GRAPH_VERSION || 'v26.0';
+      const permalinkResponse = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(job.external_id) +
+        '?fields=permalink&access_token=' + encodeURIComponent(accessToken));
+      const permalinkData: any = await permalinkResponse.json();
+      if (permalinkResponse.ok && typeof permalinkData.permalink === 'string' && permalinkData.permalink &&
+          permalinkData.permalink !== job.external_url) {
+        await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ external_url: permalinkData.permalink }),
+        });
+      }
+    } catch { /* Link repair is best-effort and must not interrupt pending uploads. */ }
+  }
+
   const jobs = await db(env, 'publishing_jobs?select=id,user_id,video_id,external_id&platform=eq.instagram&status=eq.running&limit=20');
   for (const job of jobs || []) {
     try {
@@ -474,9 +496,16 @@ async function processInstagramContainers(env: Env): Promise<void> {
       });
       const published: any = await publishResponse.json();
       if (!publishResponse.ok || !published.id) throw new Error(published?.error?.message || 'Instagram Reel publish failed.');
+      let permalink: string | null = null;
+      try {
+        const permalinkResponse = await fetch('https://graph.facebook.com/' + version + '/' + encodeURIComponent(published.id) +
+          '?fields=permalink&access_token=' + encodeURIComponent(accessToken));
+        const permalinkData: any = await permalinkResponse.json();
+        if (permalinkResponse.ok && typeof permalinkData.permalink === 'string') permalink = permalinkData.permalink;
+      } catch { /* Publishing succeeded; link can be repaired by the next scheduled run. */ }
       await db(env, 'publishing_jobs?id=eq.' + encodeURIComponent(job.id), {
         method: 'PATCH', headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ status: 'succeeded', external_id: published.id, external_url: 'https://www.instagram.com/reel/' + published.id + '/', error: null }),
+        body: JSON.stringify({ status: 'succeeded', external_id: published.id, external_url: permalink, error: null }),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Instagram publishing failed.';
