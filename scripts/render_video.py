@@ -200,7 +200,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     word_width = caption_font.getlength(display_words[word_index])
                     # Put the emoji after the WHOLE caption phrase, never
                     # between words. All words in this caption group appear together.
-                    emoji_x = min(980, left + total_width + 12)
+                    emoji_size = 112
+                    emoji_gap = 14
+                    combined_width = total_width + emoji_gap + emoji_size
+                    emoji_x = int(round((1080 - combined_width) / 2 + total_width + emoji_gap))
                     emoji_overlays.append({
                         "emoji": emoji,
                         "x": emoji_x,
@@ -478,12 +481,12 @@ def main():
             x = int(round(cue["x"]))
             filters.append(
                 f"[{input_index}:v]format=rgba,"
-                f"scale=w='84*(0.68+0.32*min(max((t-{start})/0.10,0),1))':"
-                f"h='84*(0.68+0.32*min(max((t-{start})/0.10,0),1))':eval=frame,"
+                f"scale=w='112*(0.68+0.32*min(max((t-{start})/0.10,0),1))':"
+                f"h='112*(0.68+0.32*min(max((t-{start})/0.10,0),1))':eval=frame,"
                 f"setpts=PTS-STARTPTS+{start}/TB[{label}]"
             )
             filters.append(
-                f"[{current_video}][{label}]overlay=x={x}:y=1250:"
+                f"[{current_video}][{label}]overlay=x={x}:y=1255:"
                 f"enable='between(t,{start},{end})':eof_action=pass[{out_label}]"
             )
             current_video = out_label
