@@ -245,7 +245,7 @@ async function publishYoutube(env: Env, userId: string, video: any, script: any)
   const metadata = {
     snippet: {
       title,
-      description: String(config.description_prefix || 'Internet-culture rants, memes and commentary.') + '\n\n#internetculture #shorts',
+      description: String(script.caption_text || script.title || 'RantLoop').trim().slice(0, 5000),
       categoryId: '20',
       tags: ['Internet Culture', 'Memes', 'Commentary', 'Shorts'],
     },
@@ -285,7 +285,7 @@ async function createInstagramContainer(env: Env, userId: string, video: any, sc
   const videoUrl = await b2PresignedGet(env, video.storage_key);
   const form = new URLSearchParams({
     media_type: 'REELS', video_url: videoUrl,
-    caption: String(script.title || 'Internet-culture rant') + ' #internetculture #memes #reels',
+    caption: String(script.caption_text || script.title || 'RantLoop').trim().slice(0, 2200),
     share_to_feed: 'true',
     access_token: accessToken,
   });
@@ -427,7 +427,7 @@ async function publishVideo(env: Env, user: User, videoId: string): Promise<any>
     encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(videoId));
   const video = videos?.[0];
   if (!video || video.status !== 'rendered' || !video.storage_key) throw new Error('Only successfully rendered videos can be published.');
-  const scripts = await db(env, 'scripts?select=id,title,narration&user_id=eq.' + encodeURIComponent(user.id) +
+  const scripts = await db(env, 'scripts?select=id,title,narration,caption_text&user_id=eq.' + encodeURIComponent(user.id) +
     '&id=eq.' + encodeURIComponent(video.script_id));
   const script = scripts?.[0];
   if (!script) throw new Error('The source script for this video could not be found.');
