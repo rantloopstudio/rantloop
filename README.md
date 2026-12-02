@@ -120,6 +120,13 @@ A ChatGPT scheduled task prepares three researched internet-culture scripts per 
 
 ## Social publishing
 
+For YouTube OAuth, register this exact authorized redirect URI in Google Auth Platform → Clients → your Web client:
+
+`https://rantloop.rantloopstudio.workers.dev/api/youtube/callback`
+
+In RantLoop, open Settings → Connected services, paste the full downloaded Google OAuth client JSON into the YouTube field, and choose **Connect YouTube**. Google redirects back to the Worker, which exchanges the authorization code and stores the refresh token encrypted. The OAuth client secret and refresh token must never be committed to the repository.
+
+
 Publishing is available from the **Publish** action on a successfully rendered video. Each platform has its own job; one platform can succeed while the other fails.
 
 Save these JSON values in **Settings → AI provider credentials**. They are encrypted by the Worker.
