@@ -706,6 +706,14 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
   const script = scripts?.[0];
   if (!script) throw new Error('Script not found in your workspace.');
 
+  // The fixed CTA is spoken narration, not a visual-only overlay. Ensure
+  // legacy/manual drafts also receive it exactly once before Fish Audio.
+  const fixedCta = 'Want to make such ROBLOX rant videos on autopilot? Comment ROBLOX.';
+  const originalNarration = String(script.narration || '').trim();
+  const spokenNarration = originalNarration.toLowerCase().endsWith(fixedCta.toLowerCase())
+    ? originalNarration
+    : originalNarration + '\n\n' + fixedCta;
+
   // One production video per script. Return an existing in-progress or finished
   // video instead of generating another voiceover/video on repeat clicks.
   const existingRows = await db(env, 'videos?select=id,status,voiceover_id,updated_at&user_id=eq.' +
@@ -804,7 +812,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     const response = await fetch('https://api.fish.audio/v1/tts/stream/with-timestamp', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + fishKey, 'Content-Type': 'application/json', model: 's2.1-pro-free' },
-      body: JSON.stringify({ text: script.narration, reference_id: voiceId, format: 'mp3', latency: 'balanced' }),
+      body: JSON.stringify({ text: spokenNarration, reference_id: voiceId, format: 'mp3', latency: 'balanced' }),
     });
     if (!response.ok || !response.body) {
       const errorText = await response.text();
@@ -863,7 +871,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     const durationMs = Math.round(Math.max(...segments.map((s: any) => s.end)) * 1000);
     await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id), {
       method: 'PATCH', headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ storage_key: audioKey, duration_ms: durationMs, character_count: script.narration.length, status: 'succeeded', error: null }),
+      body: JSON.stringify({ storage_key: audioKey, duration_ms: durationMs, character_count: spokenNarration.length, status: 'succeeded', error: null }),
     });
     await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
       method: 'PATCH', headers: { Prefer: 'return=minimal' },
