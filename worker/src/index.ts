@@ -303,16 +303,22 @@ async function testInstagramConnection(env: Env, userId: string): Promise<any> {
   if (!/^\\d+$/.test(String(config.ig_user_id || '')) || !accessToken) throw new Error('Instagram connection needs a numeric ig_user_id and access token.');
   const version = env.META_GRAPH_VERSION || 'v26.0';
   const base = 'https://graph.facebook.com/' + version + '/';
-  async function graph(path: string): Promise<any> {
-    const response = await fetch(base + path + (path.includes('?') ? '&' : '?') + 'access_token=' + encodeURIComponent(accessToken));
+  async function graph(path: string, method: 'GET' | 'POST' = 'GET', params?: URLSearchParams): Promise<any> {
+    const url = base + path + (method === 'GET' ? (path.includes('?') ? '&' : '?') + 'access_token=' + encodeURIComponent(accessToken) : '');
+    const response = await fetch(url, method === 'POST' ? {
+      method, headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ ...(params ? Object.fromEntries(params.entries()) : {}), access_token: accessToken }),
+    } : undefined);
     const body: any = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body?.error?.message || ('Instagram API returned ' + response.status));
     return body;
   }
   const checks: any[] = [];
   let media: any = null;
+  let profileOk = false;
   try {
     const profile = await graph(encodeURIComponent(config.ig_user_id) + '?fields=id,username,account_type');
+    profileOk = true;
     checks.push({ name: 'Account access', status: 'passed', detail: '@' + (profile.username || 'connected') + ' · ' + (profile.account_type || 'professional account') });
   } catch (error) { checks.push({ name: 'Account access', status: 'failed', detail: error instanceof Error ? error.message : 'Could not read Instagram profile.' }); }
   try {
@@ -327,14 +333,59 @@ async function testInstagramConnection(env: Env, userId: string): Promise<any> {
   } else {
     checks.push({ name: 'Comment access', status: 'not_tested', detail: 'No recent media item was available to check.' });
   }
+
+  // Verify the token's granted scopes without sending a message.
+  try {
+    const permissions = await graph('me/permissions');
+    const granted = new Set((permissions?.data || []).filter((item: any) => item.status === 'granted').map((item: any) => item.permission));
+    const hasMessaging = granted.has('instagram_manage_messages');
+    checks.push({
+      name: 'DM permission',
+      status: hasMessaging ? 'passed' : 'failed',
+      detail: hasMessaging ? 'instagram_manage_messages is granted. No DM was sent; actual delivery is not tested.' : 'instagram_manage_messages is not shown as granted for this token.',
+    });
+  } catch (error) {
+    checks.push({ name: 'DM permission', status: 'not_tested', detail: 'Could not inspect granted token permissions: ' + (error instanceof Error ? error.message : 'permission lookup failed') + '. No DM was sent.' });
+  }
   try {
     await graph(encodeURIComponent(config.ig_user_id) + '/conversations?platform=instagram&limit=1');
-    checks.push({ name: 'Messaging inbox access', status: 'passed', detail: 'Can read the Instagram messaging inbox. No message was sent.' });
+    checks.push({ name: 'Messaging inbox access', status: 'passed', detail: 'The messaging inbox read endpoint is accessible. This does not test sending.' });
   } catch (error) { checks.push({ name: 'Messaging inbox access', status: 'failed', detail: error instanceof Error ? error.message : 'Could not read messaging inbox.' }); }
-  checks.push({ name: 'Reel publishing', status: 'not_tested', detail: 'Not attempted. No media container was created and nothing was posted.' });
+
+  // A Reel container is a non-published draft resource. Deliberately stop before /media_publish.
+  if (profileOk) {
+    try {
+      const videos = await db(env, 'videos?select=id,storage_key,status&user_id=eq.' + encodeURIComponent(userId) + '&status=eq.rendered&order=created_at.desc&limit=1');
+      const video = videos?.[0];
+      if (!video?.storage_key) {
+        checks.push({ name: 'Reel publishing', status: 'not_tested', detail: 'No rendered video is available to create a test Reel container. Nothing was posted.' });
+      } else {
+        const videoUrl = await b2PresignedGet(env, video.storage_key);
+        const container = await graph(encodeURIComponent(config.ig_user_id) + '/media', 'POST', new URLSearchParams({
+          media_type: 'REELS', video_url: videoUrl,
+          caption: 'RantLoop API connection test — not published',
+          share_to_feed: 'false',
+        }));
+        if (!container?.id) throw new Error('Instagram did not return a Reel container ID.');
+        let containerStatus = 'accepted';
+        try {
+          const status = await graph(encodeURIComponent(container.id) + '?fields=status_code,status');
+          containerStatus = status.status_code || status.status || 'accepted';
+        } catch { /* Container creation itself is the publish-permission probe. */ }
+        checks.push({
+          name: 'Reel container creation',
+          status: 'passed',
+          detail: 'Instagram accepted a test Reel container (' + containerStatus + '). It was NOT published; no /media_publish call was made. The temporary container will expire automatically.',
+        });
+      }
+    } catch (error) {
+      checks.push({ name: 'Reel container creation', status: 'failed', detail: error instanceof Error ? error.message : 'Could not create a test Reel container. Nothing was published.' });
+    }
+  } else {
+    checks.push({ name: 'Reel container creation', status: 'not_tested', detail: 'Account access failed, so a test container was not created. Nothing was posted.' });
+  }
   return { checks, safe: true };
 }
-
 async function processInstagramContainers(env: Env): Promise<void> {
   const jobs = await db(env, 'publishing_jobs?select=id,user_id,video_id,external_id&platform=eq.instagram&status=eq.running&limit=20');
   for (const job of jobs || []) {
