@@ -130,6 +130,72 @@ async function saveCredential(env: Env, userId: string, provider: string, secret
   });
 }
 
+
+function base64UrlEncode(value: string): string {
+  return btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function youtubeOAuthState(userId: string, secret: string): Promise<string> {
+  const payload = base64UrlEncode(JSON.stringify({ sub: userId, iat: Date.now(), nonce: crypto.randomUUID() }));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
+  const encoded = btoa(String.fromCharCode(...new Uint8Array(signature))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return payload + '.' + encoded;
+}
+async function verifyYoutubeOAuthState(state: string, secret: string): Promise<string> {
+  const parts = state.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error('Invalid YouTube connection state. Start again from Settings.');
+  const [payload, signature] = parts;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  const paddedSignature = signature.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - signature.length % 4) % 4);
+  const signatureBytes = Uint8Array.from(atob(paddedSignature), (char) => char.charCodeAt(0));
+  if (!await crypto.subtle.verify('HMAC', key, signatureBytes, new TextEncoder().encode(payload))) throw new Error('Invalid YouTube connection state. Start again from Settings.');
+  const paddedPayload = payload.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - payload.length % 4) % 4);
+  const data = JSON.parse(atob(paddedPayload));
+  if (typeof data.sub !== 'string' || !data.sub || !Number.isFinite(data.iat) || Date.now() - data.iat > 600000 || data.iat > Date.now() + 60000) {
+    throw new Error('YouTube connection expired. Start again from Settings.');
+  }
+  return data.sub;
+}
+async function startYoutubeOAuth(request: Request, env: Env, user: User, input: any): Promise<Response> {
+  const clientId = String(input.client_id || '').trim();
+  const clientSecret = String(input.client_secret || '').trim();
+  if (!clientId.endsWith('.apps.googleusercontent.com') || !clientSecret) return json({ error: 'The Google OAuth JSON must contain client_id and client_secret.' }, 400);
+  let existing: any = {};
+  try { existing = parseCredentialJson(await readCredential(env, user.id, 'youtube'), 'YouTube'); } catch { /* first connection */ }
+  const config = { client_id: clientId, client_secret: clientSecret, ...(existing.refresh_token ? { refresh_token: existing.refresh_token } : {}), privacy_status: existing.privacy_status || 'private', made_for_kids: existing.made_for_kids === true };
+  await saveCredential(env, user.id, 'youtube', JSON.stringify(config));
+  const redirectUri = new URL('/api/youtube/callback', request.url).toString();
+  const state = await youtubeOAuthState(user.id, required(env.CREDENTIAL_ENCRYPTION_KEY, 'CREDENTIAL_ENCRYPTION_KEY'));
+  const authorization = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authorization.search = new URLSearchParams({
+    client_id: clientId, redirect_uri: redirectUri, response_type: 'code',
+    scope: 'https://www.googleapis.com/auth/youtube.upload', access_type: 'offline',
+    prompt: 'consent', include_granted_scopes: 'true', state,
+  }).toString();
+  return json({ authorization_url: authorization.toString() });
+}
+async function finishYoutubeOAuth(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const googleError = url.searchParams.get('error');
+  if (googleError) return Response.redirect(new URL('/?youtube_error=' + encodeURIComponent(googleError), request.url), 302);
+  const code = url.searchParams.get('code') || '';
+  const state = url.searchParams.get('state') || '';
+  if (!code || !state) return json({ error: 'Google did not return an authorization code and state.' }, 400);
+  const userId = await verifyYoutubeOAuthState(state, required(env.CREDENTIAL_ENCRYPTION_KEY, 'CREDENTIAL_ENCRYPTION_KEY'));
+  const config = parseCredentialJson(await readCredential(env, userId, 'youtube'), 'YouTube');
+  const redirectUri = new URL('/api/youtube/callback', request.url).toString();
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code, client_id: config.client_id, client_secret: config.client_secret, redirect_uri: redirectUri, grant_type: 'authorization_code' }),
+  });
+  const result: any = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error_description || result.error || 'Google token exchange failed.');
+  const refreshToken = result.refresh_token || config.refresh_token;
+  if (!refreshToken) throw new Error('Google did not return a refresh token. Start Connect YouTube again and approve access.');
+  await saveCredential(env, userId, 'youtube', JSON.stringify({ ...config, refresh_token: refreshToken }));
+  return Response.redirect(new URL('/?youtube_connected=1', request.url), 302);
+}
+
 async function uploadAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
   const kind = url.searchParams.get('kind');
   const supportedKinds = ['footage_assets', 'music_assets', 'sfx_assets', 'meme_assets'];
@@ -986,8 +1052,16 @@ export default {
           config: Object.fromEntries(names.map((name) => [name, Boolean((env as any)[name])])), b2_configured: names.slice(-5).every((name) => Boolean((env as any)[name])) });
       }
 
+      if (request.method === 'GET' && url.pathname === '/api/youtube/callback') {
+        return await finishYoutubeOAuth(request, env);
+      }
+
       if (url.pathname.startsWith('/api/')) {
         const user = await authenticate(request, env);
+
+        if (request.method === 'POST' && url.pathname === '/api/youtube/connect') {
+          return await startYoutubeOAuth(request, env, user, await request.json());
+        }
 
         if (request.method === 'GET' && url.pathname === '/api/credentials') {
           const rows = await db(env, 'provider_credentials?select=provider,masked_hint,status,last_tested_at&user_id=eq.' + encodeURIComponent(user.id));
