@@ -72,63 +72,42 @@ def emoji_asset_path(emoji):
     return path
 
 
-APPLE_EMOJI_ASSETS = {
-    "😭": "https://em-content.zobj.net/source/apple/453/loudly-crying-face_1f62d.png",
-    "🤣": "https://em-content.zobj.net/source/apple/453/rolling-on-the-floor-laughing_1f923.png",
-    "🙏🏻": "https://em-content.zobj.net/source/apple/453/folded-hands-light-skin-tone_1f64f-1f3fb.png",
-    "🥀": "https://em-content.zobj.net/source/apple/453/wilted-flower_1f940.png",
-    "✌🏻": "https://em-content.zobj.net/source/apple/453/victory-hand-light-skin-tone_270c-1f3fb.png",
-    "😔": "https://em-content.zobj.net/source/apple/453/pensive-face_1f614.png",
-    "🥺": "https://em-content.zobj.net/source/apple/453/pleading-face_1f97a.png",
+EMOJI_STORAGE_FILES = {
+    "😔": "pensive-face_1f614.png",
+    "🥀": "wilted-flower_1f940.png",
+    "🙏🏻": "folded-hands_light-skin-tone_1f64f-1f3fb_1f3fb.png",
+    "😭": "loudly-crying-face_1f62d.png",
+    "💀": "skull_1f480.png",
+    "🤣": "rolling-on-the-floor-laughing_1f923.png",
+    "✌🏻": "victory-hand_light-skin-tone_270c-1f3fb_1f3fb.png",
 }
-
-
-FAILED_EMOJI_ASSETS = set()
+EMOJI_IMAGE_CACHE = {}
 
 
 def make_emoji_overlay(emoji, destination):
-    # Prefer the Apple-vendor PNG, but never let a third-party image outage
-    # abort an otherwise valid render. Symbola is installed in the render job
-    # and provides a local, non-Android glyph fallback.
-    asset_url = APPLE_EMOJI_ASSETS.get(emoji)
-    if asset_url and asset_url not in FAILED_EMOJI_ASSETS:
+    filename = EMOJI_STORAGE_FILES.get(emoji)
+    if not filename:
+        raise RuntimeError(f"Emoji {emoji!r} is not in the approved RantLoop asset set.")
+
+    if emoji not in EMOJI_IMAGE_CACHE:
+        storage_url = (
+            os.environ["SUPABASE_URL"].rstrip("/")
+            + "/storage/v1/object/authenticated/rantloop-assets/"
+            + urllib.parse.quote(filename, safe="")
+        )
         request = urllib.request.Request(
-            asset_url,
+            storage_url,
             headers={
-                "User-Agent": "Mozilla/5.0 (compatible; RantLoop-Renderer/1.0)",
-                "Referer": "https://emojipedia.org/",
+                "apikey": DB_KEY,
+                "Authorization": "Bearer " + DB_KEY,
             },
         )
-        try:
-            with urllib.request.urlopen(request, timeout=12) as response:
-                emoji_image = Image.open(BytesIO(response.read())).convert("RGBA")
-            emoji_image = emoji_image.resize((96, 96), Image.Resampling.LANCZOS)
-            emoji_image.save(destination, format="PNG")
-            return
-        except Exception as error:
-            FAILED_EMOJI_ASSETS.add(asset_url)
-            print(
-                f"Apple emoji asset unavailable for {emoji!r} ({error}); "
-                "using local Symbola fallback.",
-                file=sys.stderr,
-            )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            EMOJI_IMAGE_CACHE[emoji] = response.read()
 
-    font_path = subprocess.check_output(
-        ["fc-match", "-f", "%{file}", "Symbola"], text=True
-    ).strip()
-    font = ImageFont.truetype(font_path, 100)
-    canvas = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(canvas)
-    bounds = draw.textbbox((0, 0), emoji, font=font, embedded_color=True)
-    width, height = bounds[2] - bounds[0], bounds[3] - bounds[1]
-    draw.text(
-        ((128 - width) / 2 - bounds[0], (128 - height) / 2 - bounds[1]),
-        emoji,
-        font=font,
-        embedded_color=True,
-        fill=(255, 255, 255, 255),
-    )
-    canvas.resize((96, 96), Image.Resampling.LANCZOS).save(destination, format="PNG")
+    emoji_image = Image.open(BytesIO(EMOJI_IMAGE_CACHE[emoji])).convert("RGBA")
+    emoji_image = emoji_image.resize((96, 96), Image.Resampling.LANCZOS)
+    emoji_image.save(destination, format="PNG")
 
 
 def make_ass(segments, destination, emoji_cues=None):
