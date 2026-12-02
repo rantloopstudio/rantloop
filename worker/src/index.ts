@@ -1045,7 +1045,7 @@ export default {
           return json({ ok: true, results }, 202);
         }
 
-        const scriptDeleteMatch = url.pathname.match(/^\\/api\\/scripts\\/([0-9a-f-]{36})$/i);
+        const scriptDeleteMatch = url.pathname.match(/^\/api\/scripts\/([0-9a-f-]{36})$/i);
         if (request.method === 'DELETE' && scriptDeleteMatch) {
           const scriptId = scriptDeleteMatch[1];
           const scripts = await db(env, 'scripts?select=id&user_id=eq.' + encodeURIComponent(user.id) +
@@ -1062,7 +1062,7 @@ export default {
             const key = String(item.storage_key || '');
             if (key.startsWith('voiceovers/' + user.id + '/') && key.endsWith('.mp3')) {
               await b2Delete(env, key);
-              await b2Delete(env, key.replace(/\\.mp3$/, '.captions.json'));
+              await b2Delete(env, key.replace(/\.mp3$/, '.captions.json'));
             }
           }
           for (const item of videos || []) {
