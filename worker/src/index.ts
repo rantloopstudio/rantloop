@@ -70,6 +70,28 @@ async function b2Put(env: Env, key: string, body: ArrayBuffer | Uint8Array | str
   if (!response.ok) throw new Error('Backblaze B2 upload failed (' + response.status + '): ' + (await response.text()).slice(0, 300));
 }
 
+async function b2MultipartRequest(env: Env, key: string, method: string, query: Record<string, string>, body?: string | ArrayBuffer, contentType?: string): Promise<Response> {
+  const target = await b2ObjectUrl(env, key);
+  for (const [name, value] of Object.entries(query)) target.searchParams.set(name, value);
+  const headers: Record<string, string> = {};
+  if (contentType) headers['Content-Type'] = contentType;
+  const signed = await b2Signer(env).sign(target.toString(), {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body }),
+  });
+  return fetch(signed);
+}
+
+function xmlValue(xml: string, tag: string): string {
+  const match = xml.match(new RegExp('<' + tag + '>([\\s\\S]*?)</' + tag + '>'));
+  return match ? match[1].replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'") : '';
+}
+
+function xmlEscape(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
+}
+
 async function b2Delete(env: Env, key: string): Promise<void> {
   const response = await b2Fetch(env, key, 'DELETE');
   if (!response.ok && response.status !== 404) {
@@ -235,6 +257,98 @@ async function uploadAsset(request: Request, env: Env, user: User, url: URL): Pr
     await b2Delete(env, key).catch(() => null);
     throw error;
   }
+}
+
+async function multipartAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
+  const kind = url.searchParams.get('kind') || '';
+  const action = url.searchParams.get('action') || '';
+  const supportedKinds = ['footage_assets', 'music_assets', 'sfx_assets', 'meme_assets'];
+  if (!supportedKinds.includes(kind)) return json({ error: 'Choose a supported asset library.' }, 400);
+  const prefix = 'assets/' + user.id + '/' + kind + '/';
+
+  if (action === 'initiate') {
+    const input: any = await request.json();
+    const originalName = String(input.name || 'upload').slice(0, 180);
+    const contentType = String(input.content_type || '').split(';')[0].trim().toLowerCase();
+    const size = Number(input.size);
+    const allowed = kind === 'footage_assets'
+      ? ['video/mp4', 'video/webm', 'video/quicktime']
+      : kind === 'meme_assets'
+        ? ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+        : ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/ogg', 'audio/flac'];
+    if (!allowed.includes(contentType)) return json({ error: 'Unsupported file type: ' + contentType }, 415);
+    if (!Number.isSafeInteger(size) || size <= 0 || size > 2 * 1024 * 1024 * 1024) return json({ error: 'Each file must be larger than 0 bytes and no larger than 2 GB.' }, 413);
+    const safeName = originalName.normalize('NFKC').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '').slice(-100) || 'upload';
+    const key = prefix + crypto.randomUUID() + '-' + safeName;
+    const response = await b2MultipartRequest(env, key, 'POST', { uploads: '' }, undefined, contentType);
+    const xml = await response.text();
+    if (!response.ok) throw new Error('Could not start Backblaze multipart upload (' + response.status + '): ' + xml.slice(0, 300));
+    const uploadId = xmlValue(xml, 'UploadId');
+    if (!uploadId) throw new Error('Backblaze did not return a multipart upload ID.');
+    return json({ ok: true, key, upload_id: uploadId, size, content_type: contentType, original_name: originalName });
+  }
+
+  const key = url.searchParams.get('key') || '';
+  const uploadId = url.searchParams.get('upload_id') || '';
+  if (!key.startsWith(prefix) || key.length > 240 || !uploadId || uploadId.length > 2048) return json({ error: 'Invalid multipart upload reference.' }, 400);
+
+  if (action === 'part') {
+    const partNumber = Number(url.searchParams.get('part_number'));
+    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000 || !request.body) return json({ error: 'Invalid upload part.' }, 400);
+    const declaredLength = Number(request.headers.get('Content-Length') || 0);
+    if (declaredLength > 10 * 1024 * 1024) return json({ error: 'Upload parts must be 10 MB or smaller.' }, 413);
+    const bytes = await request.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) return json({ error: 'Upload parts must be between 1 byte and 10 MB.' }, 413);
+    const response = await b2MultipartRequest(env, key, 'PUT', { partNumber: String(partNumber), uploadId }, bytes, 'application/octet-stream');
+    const detail = response.ok ? '' : (await response.text()).slice(0, 300);
+    if (!response.ok) throw new Error('Backblaze part ' + partNumber + ' failed (' + response.status + '): ' + detail);
+    const etag = response.headers.get('ETag');
+    if (!etag) throw new Error('Backblaze did not return an ETag for part ' + partNumber + '.');
+    return json({ ok: true, part_number: partNumber, etag });
+  }
+
+  if (action === 'complete') {
+    const input: any = await request.json();
+    const parts = Array.isArray(input.parts) ? input.parts : [];
+    if (!parts.length || parts.length > 10000) return json({ error: 'Invalid multipart part list.' }, 400);
+    const normalized = parts.map((part: any, index: number) => ({
+      part_number: Number(part.part_number),
+      etag: String(part.etag || ''),
+    })).sort((a: any, b: any) => a.part_number - b.part_number);
+    if (normalized.some((part: any, index: number) => !Number.isInteger(part.part_number) || part.part_number !== index + 1 || !part.etag || part.etag.length > 256)) {
+      return json({ error: 'Upload parts are incomplete or invalid.' }, 400);
+    }
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<CompleteMultipartUpload xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
+      normalized.map((part: any) => '<Part><PartNumber>' + part.part_number + '</PartNumber><ETag>' + xmlEscape(part.etag) + '</ETag></Part>').join('') +
+      '</CompleteMultipartUpload>';
+    const response = await b2MultipartRequest(env, key, 'POST', { uploadId }, xml, 'application/xml');
+    const resultXml = await response.text();
+    if (!response.ok || /<Error[ >]/i.test(resultXml)) throw new Error('Backblaze could not complete the upload (' + response.status + '): ' + resultXml.slice(0, 300));
+    const metadata = await db(env, kind, {
+      method: 'POST', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        user_id: user.id,
+        storage_key: key,
+        original_name: String(input.original_name || 'upload').slice(0, 180),
+        enabled: true,
+        ...(kind === 'sfx_assets' || kind === 'meme_assets' ? { content_type: String(input.content_type || 'application/octet-stream') } : {}),
+      }),
+    });
+    if (!metadata?.[0]) {
+      await b2Delete(env, key).catch(() => null);
+      throw new Error('The file uploaded, but its library record could not be saved.');
+    }
+    return json({ ok: true, asset: metadata[0] }, 201);
+  }
+
+  if (action === 'abort') {
+    const response = await b2MultipartRequest(env, key, 'DELETE', { uploadId });
+    if (!response.ok && response.status !== 404) throw new Error('Could not cancel the Backblaze upload (' + response.status + ').');
+    return json({ ok: true });
+  }
+
+  return json({ error: 'Unsupported multipart upload action.' }, 400);
 }
 
 async function getAssetFile(env: Env, user: User, kind: string, id: string): Promise<Response> {
@@ -1158,6 +1272,10 @@ export default {
         const assetFileMatch = url.pathname.match(/^\/api\/assets\/(sfx_assets|meme_assets)\/([0-9a-f-]{36})\/file$/i);
         if (request.method === 'GET' && assetFileMatch) {
           return await getAssetFile(env, user, assetFileMatch[1], assetFileMatch[2]);
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/assets/multipart') {
+          return await multipartAsset(request, env, user, url);
         }
 
         if (request.method === 'POST' && url.pathname === '/api/assets/upload') {
