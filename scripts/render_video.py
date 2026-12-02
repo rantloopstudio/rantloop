@@ -72,11 +72,28 @@ def emoji_asset_path(emoji):
     return path
 
 
+APPLE_EMOJI_ASSETS = {
+    "😭": "https://em-content.zobj.net/source/apple/453/loudly-crying-face_1f62d.png",
+    "🤣": "https://em-content.zobj.net/source/apple/453/rolling-on-the-floor-laughing_1f923.png",
+    "🙏🏻": "https://em-content.zobj.net/source/apple/453/folded-hands-light-skin-tone_1f64f-1f3fb.png",
+    "🥀": "https://em-content.zobj.net/source/apple/453/wilted-flower_1f940.png",
+    "✌🏻": "https://em-content.zobj.net/source/apple/453/victory-hand-light-skin-tone_270c-1f3fb.png",
+    "😔": "https://em-content.zobj.net/source/apple/453/pensive-face_1f614.png",
+    "🥺": "https://em-content.zobj.net/source/apple/453/pleading-face_1f97a.png",
+}
+
+
 def make_emoji_overlay(emoji, destination):
-    # Keep the original transparent Apple emoji artwork and size it for video.
-    source = emoji_asset_path(emoji)
-    emoji_image = Image.open(source).convert("RGBA")
-    emoji_image = emoji_image.resize((84, 84), Image.Resampling.LANCZOS)
+    # Apple-vendor PNG artwork sourced from Emojipedia's Apple emoji pages.
+    asset_url = APPLE_EMOJI_ASSETS.get(emoji)
+    if not asset_url:
+        raise ValueError(f"No approved Apple emoji asset configured for {emoji!r}")
+    request = urllib.request.Request(
+        asset_url, headers={"User-Agent": "RantLoop-Renderer/1.0"}
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        emoji_image = Image.open(BytesIO(response.read())).convert("RGBA")
+    emoji_image = emoji_image.resize((96, 96), Image.Resampling.LANCZOS)
     emoji_image.save(destination, format="PNG")
 
 
