@@ -360,7 +360,7 @@ function Publishing({user,refreshKey}:{user:User;refreshKey:number}) {
   return <><PageHeading eyebrow="DISTRIBUTION" title="Publishing history" detail="Track each platform independently. A failed upload never blocks the other one."/><div className="platform-cards"><div className="platform-card"><div className="platform-logo yt">▶</div><div><b>YouTube Shorts</b><span>{rows.filter(r=>r.platform==='youtube'&&r.status==='succeeded').length} published</span></div></div><div className="platform-card"><div className="platform-logo ig">◎</div><div><b>Instagram Reels</b><span>{rows.filter(r=>r.platform==='instagram'&&r.status==='succeeded').length} published</span></div></div></div><div className="panel"><div className="panel-head"><div><h2>All publishing jobs</h2><p>{rows.length} platform uploads recorded</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title="No uploads yet" detail="Once publishing is connected, each YouTube and Instagram upload will be tracked here."/>:<div className="table-wrap"><table><thead><tr><th>PLATFORM</th><th>STATUS</th><th>CREATED</th><th>POST LINK</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><b className="platform-name">{r.platform==='youtube'?'▶ YouTube Shorts':'◎ Instagram Reels'}</b></td><td><Status value={r.status}/></td><td className="muted-cell">{dateLabel(r.created_at)}</td><td>{r.external_url?<a className="table-link" href={r.external_url} target="_blank" rel="noreferrer">View post <ArrowUpRight size={13}/></a>:'—'}</td></tr>)}</tbody></table></div>}</div></>;
 }
 function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
-  const [values,setValues]=useState({fish_audio:'',fish_audio_voice:'',youtube:'',instagram:''});
+  const [values,setValues]=useState({fish_audio:'',fish_audio_voice:'',youtube:'',instagram_ig_user_id:'',instagram_system_user_access_token:''});
   const [statuses,setStatuses]=useState<Row[]>([]);
   const [saving,setSaving]=useState('');
   const [loading,setLoading]=useState(true);
@@ -377,7 +377,7 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
     });
     return ()=>{live=false;};
   },[user.id]);
-  async function save(provider:'fish_audio'|'fish_audio_voice'|'youtube'|'instagram') {
+  async function save(provider:'fish_audio'|'fish_audio_voice'|'youtube') {
     const secret=values[provider].trim();
     if(!secret){notify('Enter the credential first.');return;}
     setSaving(provider);
@@ -392,16 +392,42 @@ function CredentialFields({user,notify}:{user:User;notify:(s:string)=>void}) {
     } catch(err) {notify(err instanceof Error?err.message:'Could not save credential.');}
     finally {setSaving('');}
   }
+  async function saveInstagram() {
+    const igUserId=values.instagram_ig_user_id.trim();
+    const token=values.instagram_system_user_access_token.trim();
+    if(!igUserId || !token){notify('Enter both the Instagram user ID and system-user access token.');return;}
+    if(!/^\\d+$/.test(igUserId)){notify('Instagram user ID should contain digits only.');return;}
+    setSaving('instagram');
+    try {
+      const {data}=await supabase!.auth.getSession();
+      const secret=JSON.stringify({ig_user_id:igUserId,system_user_access_token:token});
+      const response=await fetch(workerUrl+'/api/credentials',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||'')},body:JSON.stringify({provider:'instagram',secret})});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Could not save Instagram connection.');
+      setValues(v=>({...v,instagram_system_user_access_token:''}));
+      setStatuses(current=>[...current.filter(x=>x.provider!=='instagram'),{provider:'instagram',masked_hint:result.masked_hint,status:'unverified'}]);
+      notify('Instagram connection saved securely.');
+    } catch(err) {notify(err instanceof Error?err.message:'Could not save Instagram connection.');}
+    finally {setSaving('');}
+  }
   const fields=[
     {key:'fish_audio' as const,label:'Fish Audio API key',detail:'Used to generate narration',placeholder:'Paste Fish Audio API key'},
     {key:'fish_audio_voice' as const,label:'Fish Audio voice / model ID',detail:'The voice model ID to use for narration',placeholder:'Paste your Fish Audio voice ID'},
     {key:'youtube' as const,label:'YouTube publishing connection',detail:'JSON with OAuth client_id, client_secret, refresh_token and optional privacy_status',placeholder:'{"client_id":"…","client_secret":"…","refresh_token":"…","privacy_status":"private"}',multiline:true},
-    {key:'instagram' as const,label:'Instagram publishing connection',detail:'JSON with your professional account ig_user_id and Page page_access_token',placeholder:'{"ig_user_id":"…","page_access_token":"…"}',multiline:true},
   ];
   return <div className="credential-fields">{fields.map(field=>{
     const status=statuses.find(item=>item.provider===field.key);
     return <div className="credential-row" key={field.key}><div className="credential-copy"><b>{field.label}</b><span>{field.detail}</span><small>{loading?'Checking…':status?('Saved · '+(status.masked_hint||'••••')+' · '+status.status):'Not connected'}</small></div><div className="credential-input">{field.multiline?<textarea rows={3} autoComplete="off" value={values[field.key]} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))} placeholder={field.placeholder}/>:<input type="password" autoComplete="off" value={values[field.key]} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))} placeholder={field.placeholder}/>}<button className="secondary-button" onClick={()=>save(field.key)} disabled={saving===field.key}>{saving===field.key?'Saving…':'Save'}</button></div></div>;
-  })}</div>;
+  })}
+    <div className="credential-row">
+      <div className="credential-copy"><b>Instagram publishing connection</b><span>Enter your Instagram professional account ID and Meta System User Access Token. The token is encrypted before storage.</span><small>{loading?'Checking…':statuses.some(item=>item.provider==='instagram')?('Saved · '+(statuses.find(item=>item.provider==='instagram')?.masked_hint||'••••')+' · '+(statuses.find(item=>item.provider==='instagram')?.status||'unverified')):'Not connected'}</small></div>
+      <div className="credential-input" style={{display:'grid',gridTemplateColumns:'1fr',gap:8}}>
+        <input type="text" autoComplete="off" spellCheck={false} value={values.instagram_ig_user_id} onChange={e=>setValues(v=>({...v,instagram_ig_user_id:e.target.value}))} placeholder="Instagram professional account ID"/>
+        <input type="password" autoComplete="new-password" value={values.instagram_system_user_access_token} onChange={e=>setValues(v=>({...v,instagram_system_user_access_token:e.target.value}))} placeholder="Meta System User Access Token (EAA…)"/>
+        <button className="secondary-button" onClick={()=>void saveInstagram()} disabled={saving==='instagram'}>{saving==='instagram'?'Saving…':'Save Instagram connection'}</button>
+      </div>
+    </div>
+  </div>;
 }
 
 function SettingsPage({user,notify}:{user:User;notify:(s:string)=>void}) {
