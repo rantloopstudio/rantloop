@@ -700,7 +700,32 @@ function decodeBase64(value: string): Uint8Array {
   return out;
 }
 
-async function createVoiceoverAndRender(env: Env, user: User, scriptId: string): Promise<any> {
+async function deleteVoiceoversForScript(env: Env, user: User, scriptId: string): Promise<number> {
+  const rows = await db(env, 'voiceovers?select=id,storage_key,status&user_id=eq.' +
+    encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId));
+  for (const voiceover of rows || []) {
+    if (voiceover.status === 'running') throw new Error('A voiceover is still generating. Wait for it to finish before replacing it.');
+    const linkedVideos = await db(env, 'videos?select=id&user_id=eq.' + encodeURIComponent(user.id) +
+      '&voiceover_id=eq.' + encodeURIComponent(voiceover.id));
+    for (const video of linkedVideos || []) {
+      await db(env, 'videos?id=eq.' + encodeURIComponent(video.id) + '&user_id=eq.' + encodeURIComponent(user.id), {
+        method: 'PATCH', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ voiceover_id: null, status: 'failed', storage_key: null, error: 'Voiceover was deleted. Generate a new voiceover before rendering.' }),
+      });
+    }
+    const key = String(voiceover.storage_key || '');
+    if (key.startsWith('voiceovers/' + user.id + '/') && key.endsWith('.mp3')) {
+      await b2Delete(env, key);
+      await b2Delete(env, key.replace(/\\.mp3$/, '.captions.json'));
+    }
+    await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id) + '&user_id=eq.' + encodeURIComponent(user.id), {
+      method: 'DELETE', headers: { Prefer: 'return=minimal' },
+    });
+  }
+  return (rows || []).length;
+}
+
+async function createVoiceoverAndRender(env: Env, user: User, scriptId: string, voiceoverOnly = false): Promise<any> {
   const scripts = await db(env, 'scripts?select=id,user_id,title,narration&user_id=eq.' +
     encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(scriptId));
   const script = scripts?.[0];
@@ -720,7 +745,7 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId) +
     '&order=created_at.desc&limit=1');
   let video = existingRows?.[0];
-  if (video?.status === 'rendered') {
+  if (video?.status === 'rendered' && !voiceoverOnly) {
     const existingVoiceover = video.voiceover_id
       ? (await db(env, 'voiceovers?select=id,character_count&id=eq.' + encodeURIComponent(video.voiceover_id)))?.[0]
       : null;
@@ -888,8 +913,9 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     });
     await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
       method: 'PATCH', headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ voiceover_id: voiceover.id, status: 'queued', storage_key: null, error: null }),
+      body: JSON.stringify({ voiceover_id: voiceover.id, status: voiceoverOnly ? 'draft' : 'queued', storage_key: null, error: null }),
     });
+    if (voiceoverOnly) return { video_id: video.id, voiceover_id: voiceover.id, status: 'succeeded', rendered: false };
 
     const idempotencyKey = await sha256(video.id + ':render:' + voiceover.id);
     const jobs = await db(env, 'render_jobs', {
@@ -1017,6 +1043,40 @@ export default {
           if (!/^[0-9a-f-]{36}$/i.test(String(input.video_id || ''))) return json({ error: 'A valid video_id is required.' }, 400);
           const results = await publishVideo(env, user, input.video_id);
           return json({ ok: true, results }, 202);
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/voiceovers/regenerate') {
+          const input: any = await request.json();
+          if (!/^[0-9a-f-]{36}$/i.test(String(input.script_id || ''))) return json({ error: 'A valid script_id is required.' }, 400);
+          await deleteVoiceoversForScript(env, user, input.script_id);
+          const result = await createVoiceoverAndRender(env, user, input.script_id, true);
+          return json({ ok: true, ...result }, 202);
+        }
+
+        if (request.method === 'DELETE' && /^\\/api\\/voiceovers\\/[0-9a-f-]{36}\\/i.test(url.pathname)) {
+          const voiceoverId = url.pathname.split('/')[3];
+          const rows = await db(env, 'voiceovers?select=id,script_id,status,storage_key&user_id=eq.' +
+            encodeURIComponent(user.id) + '&id=eq.' + encodeURIComponent(voiceoverId));
+          const voiceover = rows?.[0];
+          if (!voiceover) return json({ error: 'Voiceover not found.' }, 404);
+          if (voiceover.status === 'running') return json({ error: 'This voiceover is still generating. Try again when it finishes.' }, 409);
+          const linkedVideos = await db(env, 'videos?select=id&user_id=eq.' + encodeURIComponent(user.id) +
+            '&voiceover_id=eq.' + encodeURIComponent(voiceover.id));
+          for (const video of linkedVideos || []) {
+            await db(env, 'videos?id=eq.' + encodeURIComponent(video.id) + '&user_id=eq.' + encodeURIComponent(user.id), {
+              method: 'PATCH', headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify({ voiceover_id: null, status: 'failed', storage_key: null, error: 'Voiceover was deleted. Generate a new voiceover before rendering.' }),
+            });
+          }
+          const key = String(voiceover.storage_key || '');
+          if (key.startsWith('voiceovers/' + user.id + '/') && key.endsWith('.mp3')) {
+            await b2Delete(env, key);
+            await b2Delete(env, key.replace(/\\.mp3$/, '.captions.json'));
+          }
+          await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id) + '&user_id=eq.' + encodeURIComponent(user.id), {
+            method: 'DELETE', headers: { Prefer: 'return=minimal' },
+          });
+          return json({ ok: true, deleted: true });
         }
 
         if (request.method === 'POST' && url.pathname === '/api/generate/voiceover') {
