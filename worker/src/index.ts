@@ -1045,6 +1045,36 @@ export default {
           return json({ ok: true, results }, 202);
         }
 
+        const scriptDeleteMatch = url.pathname.match(/^\\/api\\/scripts\\/([0-9a-f-]{36})$/i);
+        if (request.method === 'DELETE' && scriptDeleteMatch) {
+          const scriptId = scriptDeleteMatch[1];
+          const scripts = await db(env, 'scripts?select=id&user_id=eq.' + encodeURIComponent(user.id) +
+            '&id=eq.' + encodeURIComponent(scriptId));
+          if (!scripts?.[0]) return json({ error: 'Script not found.' }, 404);
+          const voiceovers = await db(env, 'voiceovers?select=id,status,storage_key&user_id=eq.' +
+            encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId));
+          if ((voiceovers || []).some((item: any) => item.status === 'running')) {
+            return json({ error: 'A voiceover is still generating. Wait for it to finish before deleting this script.' }, 409);
+          }
+          const videos = await db(env, 'videos?select=id,storage_key&user_id=eq.' +
+            encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(scriptId));
+          for (const item of voiceovers || []) {
+            const key = String(item.storage_key || '');
+            if (key.startsWith('voiceovers/' + user.id + '/') && key.endsWith('.mp3')) {
+              await b2Delete(env, key);
+              await b2Delete(env, key.replace(/\\.mp3$/, '.captions.json'));
+            }
+          }
+          for (const item of videos || []) {
+            const key = String(item.storage_key || '');
+            if (key.startsWith('videos/' + user.id + '/') && key.endsWith('.mp4')) await b2Delete(env, key);
+          }
+          await db(env, 'scripts?id=eq.' + encodeURIComponent(scriptId) + '&user_id=eq.' + encodeURIComponent(user.id), {
+            method: 'DELETE', headers: { Prefer: 'return=minimal' },
+          });
+          return json({ ok: true, deleted: true });
+        }
+
         if (request.method === 'POST' && url.pathname === '/api/voiceovers/regenerate') {
           const input: any = await request.json();
           if (!/^[0-9a-f-]{36}$/i.test(String(input.script_id || ''))) return json({ error: 'A valid script_id is required.' }, 400);
