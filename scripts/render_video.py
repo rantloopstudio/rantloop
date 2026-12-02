@@ -68,7 +68,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,80,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,8,70,70,480,1
+Style: Default,DejaVu Sans,80,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,220,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -130,7 +130,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 # Pin the caption to y=480 on a 1920px canvas (25% from top).
                 # Explicit \pos avoids ambiguous bottom-margin placement.
                 animated_caption = (
-                    r"{\an8\pos(540,480)\fscx75\fscy75\alpha&H10&"
+                    r"{\an2\fscx75\fscy75\alpha&H10&"
                     r"\t(0,65,\fscx112\fscy112\alpha&H00&)"
                     r"\t(65,125,\fscx100\fscy100)}"
                     + caption
