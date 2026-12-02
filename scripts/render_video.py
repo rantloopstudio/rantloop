@@ -56,7 +56,7 @@ def ass_escape(text):
     return str(text).replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
-def make_ass(segments, destination):
+def make_ass(segments, destination, emoji_cues=None):
     # Keep long words on their own; reveal the second short word at its
     # actual timestamp so paired captions do not appear ahead of narration.
     header = """[Script Info]
@@ -74,6 +74,16 @@ Style: Default,DejaVu Sans,80,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header]
+    emoji_by_word = {}
+    for cue in (emoji_cues or []):
+        if isinstance(cue, dict):
+            word = normalize_anchor_word(cue.get("word", ""))
+            emoji = str(cue.get("emoji", "")).strip()
+            if word and emoji:
+                emoji_by_word[word] = emoji
+
+    def caption_word(segment):
+        return normalize_anchor_word(segment.get("text", ""))
 
     def clean_word(segment):
         return str(segment.get("text", "")).strip()
@@ -106,24 +116,28 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if first_text:
                 first_text = first_text[0].upper() + first_text[1:]
 
-            if len(group) == 2:
-                # Both words share the same dialogue event and pop together.
-                second_text = ass_escape(clean_word(group[1]))
-                caption = first_text + " " + second_text
-            else:
-                caption = first_text
+            # Attach emoji to the exact spoken word event; never pass it to TTS.
+            caption_parts = []
+            for word_index, segment in enumerate(group):
+                word_text = ass_escape(clean_word(segment))
+                if word_index == 0 and word_text:
+                    word_text = word_text[0].upper() + word_text[1:]
+                emoji = emoji_by_word.get(caption_word(segment))
+                caption_parts.append(word_text + ((" " + ass_escape(emoji)) if emoji else ""))
+            caption = " ".join(caption_parts)
 
             if caption.strip():
-                # Fast pop: 75% -> 112% -> 100% in 125ms.
+                # Pin the caption to y=480 on a 1920px canvas (25% from top).
+                # Explicit \pos avoids ambiguous bottom-margin placement.
                 animated_caption = (
-                    r"{\an8\fscx75\fscy75\alpha&H10&"
+                    r"{\an8\pos(540,480)\fscx75\fscy75\alpha&H10&"
                     r"\t(0,65,\fscx112\fscy112\alpha&H00&)"
                     r"\t(65,125,\fscx100\fscy100)}"
                     + caption
                 )
                 lines.append(
                     "Dialogue: 0," + ass_time(begin) + "," + ass_time(finish)
-                    + ",Default,,0,0,480,,"
+                    + ",Default,,0,0,0,,"
                     + animated_caption + "\n"
                 )
 
@@ -281,7 +295,8 @@ def main():
         segments = json.loads(captions_file.read_text(encoding="utf-8"))
         if not segments:
             raise RuntimeError("No word timestamps were returned for this voiceover.")
-        make_ass(segments, ass_file)
+        emoji_cues = timeline.get("caption_emojis", []) if isinstance(timeline, dict) else []
+        make_ass(segments, ass_file, emoji_cues)
         for cue in selected_sfx:
             if cue["after_text"]:
                 cue["start"] = resolve_caption_anchor_end(segments, cue["after_text"]) + cue["offset"]
