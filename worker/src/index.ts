@@ -721,7 +721,20 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string):
     '&order=created_at.desc&limit=1');
   let video = existingRows?.[0];
   if (video?.status === 'rendered') {
-    return { video_id: video.id, status: video.status, already_exists: true };
+    const existingVoiceover = video.voiceover_id
+      ? (await db(env, 'voiceovers?select=id,character_count&id=eq.' + encodeURIComponent(video.voiceover_id)))?.[0]
+      : null;
+    if (existingVoiceover?.character_count === spokenNarration.length) {
+      return { video_id: video.id, status: video.status, already_exists: true };
+    }
+    // The script narration has changed (for example, the fixed CTA was added).
+    // Mark the old render stale so the next Generate action creates a fresh
+    // voiceover and render instead of silently reusing audio without the CTA.
+    await db(env, 'videos?id=eq.' + encodeURIComponent(video.id), {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', storage_key: null, error: 'Narration changed. Generate again to create an updated voiceover and render.' }),
+    });
+    video.status = 'failed';
   }
   if (video && ['queued', 'rendering'].includes(String(video.status))) {
     const [activeJobs, linkedVoiceovers] = await Promise.all([
