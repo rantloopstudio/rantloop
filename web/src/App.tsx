@@ -332,6 +332,7 @@ function Scripts({user,refreshKey,notify,onRefresh}:{user:User;refreshKey:number
 function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'footage_assets'|'music_assets'|'sfx_assets'|'meme_assets';refreshKey:number;notify:(s:string)=>void;onRefresh:()=>void}) {
   const {rows,loading,error}=useRows(kind,user,refreshKey);
   const [uploading,setUploading]=useState(false);
+  const [uploadProgress,setUploadProgress]=useState('');
   const [managing,setManaging]=useState('');
   const [previewUrl,setPreviewUrl]=useState('');
   const footage=kind==='footage_assets';
@@ -341,20 +342,38 @@ function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'f
   const title=footage?'Gameplay footage':music?'Background music':sfx?'Sound effects':'Meme images';
   const plural=footage?'gameplay clips':music?'music tracks':sfx?'sound effects':'meme images';
   const accept=footage?'video/mp4,video/webm,video/quicktime':music||sfx?'audio/mpeg,audio/mp4,audio/wav,audio/x-wav,audio/aac,audio/ogg,audio/flac':'image/png,image/jpeg,image/webp,image/gif';
-  async function upload(file?:File) {
-    if(!file)return;
-    if(file.size>40*1024*1024){notify('File must be under 40 MB.');return;}
+  async function upload(files?:FileList|File[]) {
+    const selected=Array.from(files||[]);
+    if(!selected.length)return;
+    const valid=selected.filter(file=>file.size<=40*1024*1024);
+    const tooLarge=selected.length-valid.length;
+    if(!valid.length){notify('Each file must be under 40 MB.');return;}
     setUploading(true);
+    let succeeded=0;
+    const failures:string[]=[];
     try {
       const {data}=await supabase!.auth.getSession();
-      const response=await fetch(workerUrl+'/api/assets/upload?kind='+kind+'&name='+encodeURIComponent(file.name),{
-        method:'POST',headers:{Authorization:'Bearer '+(data.session?.access_token||''),'Content-Type':file.type},body:file
-      });
-      const result=await response.json();
-      if(!response.ok)throw new Error(result.error||'Upload failed.');
-      notify('Asset uploaded to your private library.');onRefresh();
-    } catch(err){notify(err instanceof Error?err.message:'Could not upload asset.');}
-    finally{setUploading(false);}
+      const token=data.session?.access_token||'';
+      for(let index=0;index<valid.length;index++){
+        const file=valid[index];
+        setUploadProgress('Uploading '+(index+1)+'/'+valid.length+'…');
+        try {
+          const response=await fetch(workerUrl+'/api/assets/upload?kind='+kind+'&name='+encodeURIComponent(file.name),{
+            method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':file.type||'application/octet-stream'},body:file
+          });
+          const result=await response.json();
+          if(!response.ok)throw new Error(result.error||'Upload failed.');
+          succeeded++;
+        } catch(err){failures.push(file.name+': '+(err instanceof Error?err.message:'upload failed'));}
+      }
+      const parts=[succeeded+' of '+selected.length+' files uploaded'];
+      if(tooLarge)parts.push(tooLarge+' skipped (over 40 MB)');
+      if(failures.length)parts.push(failures.length+' failed');
+      notify(parts.join(' · '));
+      if(succeeded)onRefresh();
+      if(failures.length)console.warn('RantLoop asset upload failures:',failures);
+    } catch(err){notify(err instanceof Error?err.message:'Could not upload files.');}
+    finally{setUploading(false);setUploadProgress('');}
   }
   async function manage(id:string,action:'toggle'|'delete',enabled?:boolean) {
     if(action==='delete'&&!window.confirm('Delete this asset and its stored file?'))return;
@@ -379,7 +398,7 @@ function AssetLibrary({user,kind,refreshKey,notify,onRefresh}:{user:User;kind:'f
     } catch(err){notify(err instanceof Error?err.message:'Could not preview asset.');}
   }
   const Icon=footage?Film:music?Music2:sfx?AudioLines:Sparkles;
-  return <><PageHeading eyebrow="ASSET LIBRARY" title={title} detail={footage?'Manage the gameplay clips used behind your voiceovers.':music?'Manage background tracks mixed under narration.':sfx?'Upload short sound effects such as impacts, whooshes and reaction sounds.':'Upload reaction images and GIFs for timed meme overlays.'} action={<label className="primary-button upload-label"><CloudUpload size={16}/>{uploading?'Uploading…':'Upload '+(footage?'footage':music?'music':sfx?'SFX':'meme image')}<input type="file" accept={accept} disabled={uploading} onChange={e=>{const file=e.target.files?.[0];void upload(file);e.currentTarget.value='';}} hidden/></label>}/><div className="asset-summary"><div className="asset-summary-icon"><Icon size={19}/></div><div><b>{rows.length} {plural}</b><span>Private Backblaze B2 library · max 40 MB per file</span></div><div className="asset-summary-right"><span className="status status-good"><i/> Upload enabled</span></div></div><div className="panel"><div className="panel-head"><div><h2>{footage?'Footage collection':music?'Music collection':sfx?'SFX collection':'Meme collection'}</h2><p>Assets are selected from enabled files; filenames are visible to the script editor.</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title={'No '+plural+' uploaded yet'} detail={'Upload '+(sfx?'MP3/WAV audio':meme?'PNG/JPG/WebP/GIF images':footage?'gameplay video':'music audio')+' to add files to your private asset library.'}/>:<div className="table-wrap"><table><thead><tr><th>FILE</th><th>USAGE</th><th>LAST USED</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><div className="video-name"><div className="mini-thumb"><Icon size={15}/></div><span>{r.original_name || r.storage_key}</span></div></td><td>{r.use_count || 0} times</td><td className="muted-cell">{dateLabel(r.last_used_at)}</td><td><Status value={r.enabled?'valid':'archived'}/></td><td><div className="asset-actions"><button className="secondary-button" disabled={managing===r.id} onClick={()=>preview(r.id)}>Preview</button><button className="secondary-button" disabled={managing===r.id} onClick={()=>manage(r.id,'toggle',!r.enabled)}>{r.enabled?'Disable':'Enable'}</button><button className="icon-button" title="Delete asset" disabled={managing===r.id} onClick={()=>manage(r.id,'delete')}><Archive size={15}/></button></div></td></tr>)}</tbody></table></div>}</div>{previewUrl&&<div className="panel" style={{marginTop:14,padding:16}}><div className="panel-head"><div><h2>Asset preview</h2><p>Private file preview.</p></div><button className="icon-button" onClick={()=>setPreviewUrl(current=>{if(current)URL.revokeObjectURL(current);return '';})} title="Close preview">×</button></div>{meme?<img src={previewUrl} alt="Meme asset preview" style={{maxWidth:'100%',maxHeight:360,objectFit:'contain',display:'block'}}/>:<audio controls preload="metadata" src={previewUrl} style={{width:'100%'}}/>}</div>}</>;
+  return <><PageHeading eyebrow="ASSET LIBRARY" title={title} detail={footage?'Manage the gameplay clips used behind your voiceovers.':music?'Manage background tracks mixed under narration.':sfx?'Upload short sound effects such as impacts, whooshes and reaction sounds.':'Upload reaction images and GIFs for timed meme overlays.'} action={<label className="primary-button upload-label"><CloudUpload size={16}/>{uploading?(uploadProgress||'Uploading…'):'Upload '+(footage?'footage':music?'music':sfx?'SFX':'meme image')+' files'}<input type="file" accept={accept} multiple disabled={uploading} onChange={e=>{const files=e.target.files;void upload(files?Array.from(files):[]);e.currentTarget.value='';}} hidden/></label>}/><div className="asset-summary"><div className="asset-summary-icon"><Icon size={19}/></div><div><b>{rows.length} {plural}</b><span>Private Backblaze B2 library · max 40 MB per file</span></div><div className="asset-summary-right"><span className="status status-good"><i/> Upload enabled</span></div></div><div className="panel"><div className="panel-head"><div><h2>{footage?'Footage collection':music?'Music collection':sfx?'SFX collection':'Meme collection'}</h2><p>Assets are selected from enabled files; filenames are visible to the script editor.</p></div></div>{loading?<div className="table-loading">Loading…</div>:error?<div className="inline-error">{error}</div>:rows.length===0?<Empty title={'No '+plural+' uploaded yet'} detail={'Upload '+(sfx?'MP3/WAV audio':meme?'PNG/JPG/WebP/GIF images':footage?'gameplay video':'music audio')+' to add files to your private asset library.'}/>:<div className="table-wrap"><table><thead><tr><th>FILE</th><th>USAGE</th><th>LAST USED</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><div className="video-name"><div className="mini-thumb"><Icon size={15}/></div><span>{r.original_name || r.storage_key}</span></div></td><td>{r.use_count || 0} times</td><td className="muted-cell">{dateLabel(r.last_used_at)}</td><td><Status value={r.enabled?'valid':'archived'}/></td><td><div className="asset-actions"><button className="secondary-button" disabled={managing===r.id} onClick={()=>preview(r.id)}>Preview</button><button className="secondary-button" disabled={managing===r.id} onClick={()=>manage(r.id,'toggle',!r.enabled)}>{r.enabled?'Disable':'Enable'}</button><button className="icon-button" title="Delete asset" disabled={managing===r.id} onClick={()=>manage(r.id,'delete')}><Archive size={15}/></button></div></td></tr>)}</tbody></table></div>}</div>{previewUrl&&<div className="panel" style={{marginTop:14,padding:16}}><div className="panel-head"><div><h2>Asset preview</h2><p>Private file preview.</p></div><button className="icon-button" onClick={()=>setPreviewUrl(current=>{if(current)URL.revokeObjectURL(current);return '';})} title="Close preview">×</button></div>{meme?<img src={previewUrl} alt="Meme asset preview" style={{maxWidth:'100%',maxHeight:360,objectFit:'contain',display:'block'}}/>:<audio controls preload="metadata" src={previewUrl} style={{width:'100%'}}/>}</div>}</>;
 }
 function Publishing({user,refreshKey}:{user:User;refreshKey:number}) {
   const {rows,loading,error}=useRows('publishing_jobs',user,refreshKey);
