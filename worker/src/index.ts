@@ -297,6 +297,44 @@ async function createInstagramContainer(env: Env, userId: string, video: any, sc
   return { container_id: result.id };
 }
 
+async function testInstagramConnection(env: Env, userId: string): Promise<any> {
+  const config = parseCredentialJson(await readCredential(env, userId, 'instagram'), 'Instagram');
+  const accessToken = config.system_user_access_token || config.page_access_token;
+  if (!/^\\d+$/.test(String(config.ig_user_id || '')) || !accessToken) throw new Error('Instagram connection needs a numeric ig_user_id and access token.');
+  const version = env.META_GRAPH_VERSION || 'v26.0';
+  const base = 'https://graph.facebook.com/' + version + '/';
+  async function graph(path: string): Promise<any> {
+    const response = await fetch(base + path + (path.includes('?') ? '&' : '?') + 'access_token=' + encodeURIComponent(accessToken));
+    const body: any = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body?.error?.message || ('Instagram API returned ' + response.status));
+    return body;
+  }
+  const checks: any[] = [];
+  let media: any = null;
+  try {
+    const profile = await graph(encodeURIComponent(config.ig_user_id) + '?fields=id,username,account_type');
+    checks.push({ name: 'Account access', status: 'passed', detail: '@' + (profile.username || 'connected') + ' · ' + (profile.account_type || 'professional account') });
+  } catch (error) { checks.push({ name: 'Account access', status: 'failed', detail: error instanceof Error ? error.message : 'Could not read Instagram profile.' }); }
+  try {
+    media = await graph(encodeURIComponent(config.ig_user_id) + '/media?fields=id,media_type&limit=1');
+    checks.push({ name: 'Media access', status: 'passed', detail: 'Can read your Instagram media.' });
+  } catch (error) { checks.push({ name: 'Media access', status: 'failed', detail: error instanceof Error ? error.message : 'Could not read media.' }); }
+  if (media?.data?.[0]?.id) {
+    try {
+      await graph(encodeURIComponent(media.data[0].id) + '/comments?fields=id&limit=1');
+      checks.push({ name: 'Comment access', status: 'passed', detail: 'Can read comments on a recent media item.' });
+    } catch (error) { checks.push({ name: 'Comment access', status: 'failed', detail: error instanceof Error ? error.message : 'Could not read comments.' }); }
+  } else {
+    checks.push({ name: 'Comment access', status: 'not_tested', detail: 'No recent media item was available to check.' });
+  }
+  try {
+    await graph(encodeURIComponent(config.ig_user_id) + '/conversations?platform=instagram&limit=1');
+    checks.push({ name: 'Messaging inbox access', status: 'passed', detail: 'Can read the Instagram messaging inbox. No message was sent.' });
+  } catch (error) { checks.push({ name: 'Messaging inbox access', status: 'failed', detail: error instanceof Error ? error.message : 'Could not read messaging inbox.' }); }
+  checks.push({ name: 'Reel publishing', status: 'not_tested', detail: 'Not attempted. No media container was created and nothing was posted.' });
+  return { checks, safe: true };
+}
+
 async function processInstagramContainers(env: Env): Promise<void> {
   const jobs = await db(env, 'publishing_jobs?select=id,user_id,video_id,external_id&platform=eq.instagram&status=eq.running&limit=20');
   for (const job of jobs || []) {
@@ -856,6 +894,11 @@ export default {
         if (request.method === 'GET' && url.pathname === '/api/credentials') {
           const rows = await db(env, 'provider_credentials?select=provider,masked_hint,status,last_tested_at&user_id=eq.' + encodeURIComponent(user.id));
           return json({ credentials: (rows || []).filter((row: any) => ['fish_audio', 'fish_audio_voice', 'youtube', 'instagram'].includes(row.provider)) });
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/instagram/test') {
+          const result = await testInstagramConnection(env, user.id);
+          return json({ ok: true, ...result });
         }
 
         if (request.method === 'POST' && url.pathname === '/api/credentials') {
