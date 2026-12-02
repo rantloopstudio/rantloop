@@ -5,6 +5,8 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
+from io import BytesIO
+from PIL import Image, ImageFont
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,6 +58,28 @@ def ass_escape(text):
     return str(text).replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
+def twemoji_asset_name(emoji):
+    # Twemoji PNG filenames are Unicode codepoints joined by hyphens.
+    codepoints = [f"{ord(char):x}" for char in emoji if ord(char) not in (0xFE0E, 0xFE0F)]
+    return "-".join(codepoints) + ".png"
+
+
+def make_emoji_overlay(emoji, x, destination):
+    # Use a colour PNG overlay rather than a glyph in ASS/libass subtitles.
+    asset_url = (
+        "https://cdn.jsdelivr.net/gh/jdecked/twemoji@v16.0.1/assets/72x72/"
+        + twemoji_asset_name(emoji)
+    )
+    with urllib.request.urlopen(asset_url, timeout=30) as response:
+        emoji_image = Image.open(BytesIO(response.read())).convert("RGBA")
+    emoji_image = emoji_image.resize((84, 84), Image.Resampling.LANCZOS)
+    frame = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    # Captions are bottom-aligned with a 576px bottom margin. Align the
+    # emoji to the caption line and place it immediately after its word.
+    frame.alpha_composite(emoji_image, (max(0, min(996, int(round(x)))), 1250))
+    frame.save(destination, format="PNG")
+
+
 def make_ass(segments, destination, emoji_cues=None):
     # Keep long words on their own; reveal the second short word at its
     # actual timestamp so paired captions do not appear ahead of narration.
@@ -68,7 +92,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,80,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,220,1
+Style: Default,DejaVu Sans,80,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,1,0,1,4,2,2,70,70,576,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -81,6 +105,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             emoji = str(cue.get("emoji", "")).strip()
             if word and emoji:
                 emoji_by_word[word] = emoji
+
+    # Match the bold DejaVu Sans face used by the ASS style for word placement.
+    font_path = subprocess.check_output(
+        ["fc-match", "-f", "%{file}", "DejaVu Sans:style=Bold"], text=True
+    ).strip()
+    caption_font = ImageFont.truetype(font_path, 80)
+    emoji_overlays = []
 
     def caption_word(segment):
         return normalize_anchor_word(segment.get("text", ""))
@@ -102,33 +133,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 group.append(segments[index + 1])
 
         begin = max(0.0, float(group[0]["start"]) - 0.02)
-        # Paired words are one event, so they share the exact same pop timing.
-        # Do not add a visual tail: end the old caption at the next group's start.
         finish = float(group[-1]["end"])
         next_index = index + len(group)
         if next_index < len(segments):
             next_begin = max(0.0, float(segments[next_index]["start"]) - 0.02)
             finish = min(finish, next_begin)
         if finish > begin:
-            first_text = ass_escape(clean_word(group[0]))
-            # Each caption begins with a capital so no complete caption is
-            # rendered in all-lowercase; preserve the remaining source casing.
-            if first_text:
-                first_text = first_text[0].upper() + first_text[1:]
-
-            # Attach emoji to the exact spoken word event; never pass it to TTS.
-            caption_parts = []
-            for word_index, segment in enumerate(group):
-                word_text = ass_escape(clean_word(segment))
-                if word_index == 0 and word_text:
-                    word_text = word_text[0].upper() + word_text[1:]
-                emoji = emoji_by_word.get(caption_word(segment))
-                caption_parts.append(word_text + ((" " + ass_escape(emoji)) if emoji else ""))
-            caption = " ".join(caption_parts)
+            display_words = [clean_word(segment) for segment in group]
+            if display_words and display_words[0]:
+                display_words[0] = display_words[0][0].upper() + display_words[0][1:]
+            caption = " ".join(ass_escape(word) for word in display_words)
 
             if caption.strip():
-                # Pin the caption to y=480 on a 1920px canvas (25% from top).
-                # Explicit \pos avoids ambiguous bottom-margin placement.
                 animated_caption = (
                     r"{\an2\fscx75\fscy75\alpha&H10&"
                     r"\t(0,65,\fscx112\fscy112\alpha&H00&)"
@@ -141,9 +157,29 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     + animated_caption + "\n"
                 )
 
+                # Build a separate colour image for each emoji cue. Calculate
+                # its x-position from the actual rendered caption word widths.
+                total_width = caption_font.getlength(" ".join(display_words))
+                left = (1080 - total_width) / 2
+                for word_index, segment in enumerate(group):
+                    emoji = emoji_by_word.get(caption_word(segment))
+                    if not emoji:
+                        continue
+                    prefix = " ".join(display_words[:word_index])
+                    prefix_width = caption_font.getlength(prefix + (" " if prefix else ""))
+                    word_width = caption_font.getlength(display_words[word_index])
+                    emoji_x = left + prefix_width + word_width + 8
+                    emoji_overlays.append({
+                        "emoji": emoji,
+                        "x": emoji_x,
+                        "start": begin,
+                        "end": finish,
+                    })
+
         index += len(group)
 
     destination.write_text("".join(lines), encoding="utf-8")
+    return emoji_overlays
 
 def normalize_anchor_word(value):
     return "".join(character.lower() for character in str(value) if character.isalnum())
@@ -296,7 +332,7 @@ def main():
         if not segments:
             raise RuntimeError("No word timestamps were returned for this voiceover.")
         emoji_cues = timeline.get("caption_emojis", []) if isinstance(timeline, dict) else []
-        make_ass(segments, ass_file, emoji_cues)
+        emoji_overlays = make_ass(segments, ass_file, emoji_cues)
         for cue in selected_sfx:
             if cue["after_text"]:
                 cue["start"] = resolve_caption_anchor_end(segments, cue["after_text"]) + cue["offset"]
@@ -346,6 +382,14 @@ def main():
             sfx_inputs.append(next_input)
             next_input += 1
 
+        emoji_inputs = []
+        for number, cue in enumerate(emoji_overlays):
+            emoji_file = work / ("caption_emoji_" + str(number) + ".png")
+            make_emoji_overlay(cue["emoji"], cue["x"], emoji_file)
+            command += ["-loop", "1", "-framerate", "30", "-i", str(emoji_file)]
+            emoji_inputs.append(next_input)
+            next_input += 1
+
         # Play each SFX asset to its real end. duration_seconds in the timeline
         # is a legacy hint and must never truncate a spoken reaction such as Tuco.
         output_duration = max(
@@ -391,6 +435,19 @@ def main():
             )
             filters.append(
                 f"[{current_video}][{label}]overlay=x='{pos_x}':y='{pos_y}':"
+                f"enable='between(t,{start},{end})':eof_action=pass[{out_label}]"
+            )
+            current_video = out_label
+        for number, (cue, input_index) in enumerate(zip(emoji_overlays, emoji_inputs)):
+            start = cue["start"]
+            end = cue["end"]
+            label = "emoji" + str(number)
+            out_label = "ve" + str(number)
+            filters.append(
+                f"[{input_index}:v]format=rgba,setpts=PTS-STARTPTS+{start}/TB[{label}]"
+            )
+            filters.append(
+                f"[{current_video}][{label}]overlay=x=0:y=0:"
                 f"enable='between(t,{start},{end})':eof_action=pass[{out_label}]"
             )
             current_video = out_label
