@@ -58,20 +58,24 @@ def ass_escape(text):
     return str(text).replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
-def twemoji_asset_name(emoji):
-    # Twemoji PNG filenames are Unicode codepoints joined by hyphens.
+def emoji_asset_path(emoji):
+    # Genuine Apple/iOS emoji PNGs must be supplied by the user and stored
+    # locally. Never silently substitute Android, Noto, or Twemoji artwork.
     codepoints = [f"{ord(char):x}" for char in emoji if ord(char) not in (0xFE0E, 0xFE0F)]
-    return "-".join(codepoints) + ".png"
+    filename = "-".join(codepoints) + ".png"
+    path = Path(__file__).resolve().parent.parent / "assets" / "ios-emojis" / filename
+    if not path.is_file():
+        raise RuntimeError(
+            "Missing Apple/iOS emoji asset: assets/ios-emojis/" + filename
+            + ". Add the transparent PNG asset before rendering caption emojis."
+        )
+    return path
 
 
 def make_emoji_overlay(emoji, destination):
-    # Save only the transparent emoji sprite; FFmpeg handles its animated pop.
-    asset_url = (
-        "https://cdn.jsdelivr.net/gh/jdecked/twemoji@v16.0.1/assets/72x72/"
-        + twemoji_asset_name(emoji)
-    )
-    with urllib.request.urlopen(asset_url, timeout=30) as response:
-        emoji_image = Image.open(BytesIO(response.read())).convert("RGBA")
+    # Keep the original transparent Apple emoji artwork and size it for video.
+    source = emoji_asset_path(emoji)
+    emoji_image = Image.open(source).convert("RGBA")
     emoji_image = emoji_image.resize((84, 84), Image.Resampling.LANCZOS)
     emoji_image.save(destination, format="PNG")
 
