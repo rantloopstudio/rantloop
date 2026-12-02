@@ -716,7 +716,7 @@ async function deleteVoiceoversForScript(env: Env, user: User, scriptId: string)
     const key = String(voiceover.storage_key || '');
     if (key.startsWith('voiceovers/' + user.id + '/') && key.endsWith('.mp3')) {
       await b2Delete(env, key);
-      await b2Delete(env, key.replace(/\\.mp3$/, '.captions.json'));
+      await b2Delete(env, key.replace(/\.mp3$/, '.captions.json'));
     }
     await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id) + '&user_id=eq.' + encodeURIComponent(user.id), {
       method: 'DELETE', headers: { Prefer: 'return=minimal' },
@@ -1071,7 +1071,7 @@ export default {
           const key = String(voiceover.storage_key || '');
           if (key.startsWith('voiceovers/' + user.id + '/') && key.endsWith('.mp3')) {
             await b2Delete(env, key);
-            await b2Delete(env, key.replace(/\\.mp3$/, '.captions.json'));
+            await b2Delete(env, key.replace(/\.mp3$/, '.captions.json'));
           }
           await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id) + '&user_id=eq.' + encodeURIComponent(user.id), {
             method: 'DELETE', headers: { Prefer: 'return=minimal' },
