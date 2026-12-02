@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, Session, User } from '@supabase/supabase-js';
 import {
-  Activity, ArrowDownRight, ArrowUpRight, AudioLines, Check, ChevronDown,
+  Activity, Archive, ArrowDownRight, ArrowUpRight, AudioLines, Check, ChevronDown,
   CircleHelp, Clapperboard, Clock3, CloudUpload, FileText, Film, Gauge, History,
   LayoutDashboard, LogOut, Menu, Music2, Plus, RefreshCw, Search, Settings2,
   ShieldCheck, Sparkles, Trash2, Video, X, Zap,
