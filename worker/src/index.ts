@@ -199,7 +199,7 @@ async function startYoutubeOAuth(request: Request, env: Env, user: User, input: 
 async function finishYoutubeOAuth(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const googleError = url.searchParams.get('error');
-  if (googleError) return Response.redirect(new URL('/?youtube_error=' + encodeURIComponent(googleError), request.url), 302);
+  if (googleError) return Response.redirect(new URL('/?youtube_error=' + encodeURIComponent(googleError), request.url).toString(), 302);
   const code = url.searchParams.get('code') || '';
   const state = url.searchParams.get('state') || '';
   if (!code || !state) return json({ error: 'Google did not return an authorization code and state.' }, 400);
@@ -215,7 +215,7 @@ async function finishYoutubeOAuth(request: Request, env: Env): Promise<Response>
   const refreshToken = result.refresh_token || config.refresh_token;
   if (!refreshToken) throw new Error('Google did not return a refresh token. Start Connect YouTube again and approve access.');
   await saveCredential(env, userId, 'youtube', JSON.stringify({ ...config, refresh_token: refreshToken }));
-  return Response.redirect(new URL('/?youtube_connected=1', request.url), 302);
+  return Response.redirect(new URL('/?youtube_connected=1', request.url).toString(), 302);
 }
 
 async function multipartAsset(request: Request, env: Env, user: User, url: URL): Promise<Response> {
@@ -899,13 +899,10 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string, 
   const script = scripts?.[0];
   if (!script) throw new Error('Script not found in your workspace.');
 
-  // The fixed CTA is spoken narration, not a visual-only overlay. Ensure
-  // legacy/manual drafts also receive it exactly once before Fish Audio.
-  const fixedCta = 'Want to make such ROBLOX rant videos on autopilot? Comment ROBLOX.';
-  const originalNarration = String(script.narration || '').trim();
-  const spokenNarration = originalNarration.toLowerCase().endsWith(fixedCta.toLowerCase())
-    ? originalNarration
-    : originalNarration + '\n\n' + fixedCta;
+  // Use the saved narration verbatim. RantLoop's current niche is
+  // everyday situations and school life; do not append legacy gaming CTAs.
+  const spokenNarration = String(script.narration || '').trim();
+  if (!spokenNarration) throw new Error('This script has no narration.');
 
   // One production video per script. Return an existing in-progress or finished
   // video instead of generating another voiceover/video on repeat clicks.
@@ -1137,13 +1134,56 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string, 
   }
 }
 
+function currentIstSlotStart(now = new Date()): string | null {
+  const ist = new Date(now.getTime() + 330 * 60 * 1000);
+  const hour = ist.getUTCHours();
+  if (hour < 10) return null;
+  const slotHour = hour >= 18 ? 18 : 10;
+  const startUtc = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), slotHour, 0, 0) - 330 * 60 * 1000;
+  return new Date(startUtc).toISOString();
+}
+
+async function autoRenderScheduled(env: Env): Promise<void> {
+  const slotStart = currentIstSlotStart();
+  if (!slotStart) return;
+  const settings = await db(env, 'automation_settings?select=user_id&enabled=eq.true&auto_publish=eq.true&limit=100');
+  for (const setting of settings || []) {
+    const user: User = { id: String(setting.user_id) };
+    try {
+      // One new render per scheduled slot. The five-minute cron retries
+      // discovery safely but will not queue a second video for this slot.
+      const slotVideos = await db(env, 'videos?select=id&user_id=eq.' +
+        encodeURIComponent(user.id) + '&created_at=gte.' + encodeURIComponent(slotStart) + '&limit=1');
+      if (slotVideos?.length) continue;
+      const scripts = await db(env, 'scripts?select=id,title&user_id=eq.' +
+        encodeURIComponent(user.id) + '&status=eq.draft&order=created_at.asc&limit=50');
+      for (const script of scripts || []) {
+        const prior = await db(env, 'videos?select=id,status&user_id=eq.' +
+          encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(script.id) +
+          '&order=created_at.desc&limit=1');
+        const status = String(prior?.[0]?.status || '');
+        if (['queued', 'rendering', 'rendered'].includes(status)) continue;
+        const result = await createVoiceoverAndRender(env, user, String(script.id));
+        console.log('Scheduled RantLoop render', user.id, script.id, result?.status || 'started');
+        break;
+      }
+    } catch (error) {
+      console.error('Scheduled RantLoop rendering failed for user', user.id,
+        error instanceof Error ? error.message : String(error));
+    }
+  }
+}
+
 async function autoPublishScheduled(env: Env): Promise<void> {
+  const slotStart = currentIstSlotStart();
+  if (!slotStart) return;
   const settings = await db(env, 'automation_settings?select=user_id&enabled=eq.true&auto_publish=eq.true&limit=100');
   for (const setting of settings || []) {
     const user: User = { id: String(setting.user_id) };
     try {
       const videos = await db(env, 'videos?select=id,script_id,storage_key,status&user_id=eq.' +
-        encodeURIComponent(user.id) + '&status=eq.rendered&order=created_at.asc&limit=50');
+        encodeURIComponent(user.id) + '&created_at=gte.' + encodeURIComponent(slotStart) +
+        '&status=eq.rendered&order=created_at.asc&limit=50');
       let selected = false;
       for (const video of videos || []) {
         const jobs = await db(env, 'publishing_jobs?select=platform,status,external_id&user_id=eq.' +
@@ -1178,8 +1218,12 @@ export default {
       cleanupExpiredMedia(env),
       recoverStaleRenderJobs(env),
     ];
-    // Cloudflare cron is UTC: 04:30 UTC = 10:00 IST, 12:30 UTC = 18:00 IST.
+    // Cloudflare cron is UTC. Render once at the start of each IST slot;
+    // the five-minute trigger retries publishing when the render callback lands.
     if (controller.cron === '30 4 * * *' || controller.cron === '30 12 * * *') {
+      tasks.push(autoRenderScheduled(env));
+    }
+    if (controller.cron === '*/5 * * * *' || controller.cron === '30 4 * * *' || controller.cron === '30 12 * * *') {
       tasks.push(autoPublishScheduled(env));
     }
     ctx.waitUntil(Promise.all(tasks));
