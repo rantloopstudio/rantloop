@@ -247,18 +247,20 @@ def normalize_anchor_word(value):
 
 
 def resolve_caption_anchor_end(segments, anchor):
-    wanted = [normalize_anchor_word(word) for word in str(anchor).split()]
-    wanted = [word for word in wanted if word]
+    # Treat punctuation as separators in both the timeline anchor and Fish
+    # Audio's word captions. This makes "thumbs-up" match "thumbs up",
+    # and handles commas, apostrophes, quotes, and caption punctuation.
+    wanted = re.findall(r"[a-z0-9]+", str(anchor).lower())
     if not wanted:
         raise RuntimeError("An SFX after_text anchor is empty.")
 
     caption_words = []
     for segment in segments:
         end = float(segment["end"])
-        for word in str(segment.get("text", "")).split():
-            normalized = normalize_anchor_word(word)
-            if normalized:
-                caption_words.append((normalized, end))
+        for word in str(segment.get("text", "")).lower().split():
+            normalized = re.findall(r"[a-z0-9]+", word)
+            for token in normalized:
+                caption_words.append((token, end))
 
     match_end = None
     width = len(wanted)
