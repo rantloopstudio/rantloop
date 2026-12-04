@@ -27,3 +27,5 @@
 .asset-actions { display: flex; align-items: center; gap: 7px; }
 .asset-actions .secondary-button { white-space: nowrap; }
 .asset-actions .icon-button { width: 32px; height: 32px; }
+
+.publish-status-cell{display:grid;gap:6px;min-width:150px}.publish-platform-lines{display:grid;gap:3px;font-size:11px;line-height:1.4;color:var(--muted,#8b8b8b)}.publish-platform-lines b{color:inherit}.publish-line-error{color:#ef6464;overflow-wrap:anywhere}
