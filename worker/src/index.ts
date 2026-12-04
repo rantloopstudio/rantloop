@@ -1164,6 +1164,12 @@ async function autoRenderScheduled(env: Env): Promise<void> {
         const status = String(prior?.[0]?.status || '');
         if (['queued', 'rendering', 'rendered'].includes(status)) continue;
         const result = await createVoiceoverAndRender(env, user, String(script.id));
+        if (result?.video_id) {
+          await db(env, 'videos?id=eq.' + encodeURIComponent(String(result.video_id)) + '&user_id=eq.' + encodeURIComponent(user.id), {
+            method: 'PATCH', headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify({ scheduled_auto_publish: true }),
+          });
+        }
         console.log('Scheduled RantLoop render', user.id, script.id, result?.status || 'started');
         break;
       }
@@ -1182,7 +1188,7 @@ async function autoPublishScheduled(env: Env): Promise<void> {
     const user: User = { id: String(setting.user_id) };
     try {
       const videos = await db(env, 'videos?select=id,script_id,storage_key,status&user_id=eq.' +
-        encodeURIComponent(user.id) + '&created_at=gte.' + encodeURIComponent(slotStart) +
+        encodeURIComponent(user.id) + '&scheduled_auto_publish=eq.true&created_at=gte.' + encodeURIComponent(slotStart) +
         '&status=eq.rendered&order=created_at.asc&limit=50');
       let selected = false;
       for (const video of videos || []) {
