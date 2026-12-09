@@ -836,6 +836,16 @@ async function recoverStaleRenderJobs(env: Env): Promise<void> {
     }
   }
 
+  // Clear orphaned TTS records too. A stalled Fish Audio stream may leave the
+  // voiceover running even when its video reservation has already timed out.
+  const staleVoiceovers = await db(env, 'voiceovers?select=id&status=eq.running&updated_at=lt.' + encodeURIComponent(cutoff) + '&limit=100');
+  for (const voiceover of staleVoiceovers || []) {
+    await db(env, 'voiceovers?id=eq.' + encodeURIComponent(voiceover.id) + '&status=eq.running', {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'failed', error: 'Fish Audio stream timed out or stalled. Retry voiceover generation.' }),
+    });
+  }
+
   // Also clear abandoned reservations that crashed before a render job existed.
   const staleVideos = await db(env, 'videos?select=id,voiceover_id&status=in.(queued,rendering)&updated_at=lt.' +
     encodeURIComponent(cutoff) + '&limit=100');
@@ -1014,6 +1024,9 @@ async function createVoiceoverAndRender(env: Env, user: User, scriptId: string, 
 
     const response = await fetch('https://api.fish.audio/v1/tts/stream/with-timestamp', {
       method: 'POST',
+      // Fail a stalled provider stream cleanly instead of leaving a queued video and
+      // running voiceover reservation behind until the stale-job sweeper runs.
+      signal: AbortSignal.timeout(120_000),
       headers: { Authorization: 'Bearer ' + fishKey, 'Content-Type': 'application/json', model: 's2.1-pro-free' },
       body: JSON.stringify({ text: spokenNarration, reference_id: voiceId, format: 'mp3', latency: 'balanced' }),
     });
