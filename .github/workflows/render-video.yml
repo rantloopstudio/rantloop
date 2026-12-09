@@ -32,30 +32,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Verify runner tools and install Python dependencies
+      - name: Install FFmpeg, AWS CLI, fonts, and Python dependencies
         shell: bash
         run: |
           set -euo pipefail
-
-          # GitHub-hosted Ubuntu runners already include FFmpeg, AWS CLI,
-          # fontconfig, and DejaVu fonts. Avoid apt-get update/install here:
-          # it needlessly downloads package indexes and can stall the render.
-          for tool in ffmpeg ffprobe aws fc-match; do
-            if ! command -v "$tool" >/dev/null 2>&1; then
-              echo "::error::Required runner tool '$tool' is missing from the GitHub-hosted image."
-              exit 1
-            fi
-          done
-
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg awscli fontconfig fonts-dejavu-core
           ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
           aws --version
+          fc-cache -f
           FONT_PATH="$(fc-match -f '%{file}' 'DejaVu Sans:style=Bold')"
           if [[ -z "$FONT_PATH" || ! -f "$FONT_PATH" ]]; then
-            echo "::error::DejaVu Sans Bold font was not found."
+            echo "::error::DejaVu Sans Bold font was not found after installation."
             exit 1
           fi
           echo "Using caption font: $FONT_PATH"
-
           python -m pip install --disable-pip-version-check --no-input pillow
       - name: Render vertical video
         env:
