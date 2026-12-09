@@ -1239,10 +1239,10 @@ export default {
     ];
     // Cloudflare cron is UTC. Render once at the start of each IST slot;
     // the five-minute trigger retries publishing when the render callback lands.
-    if (controller.cron === '*/5 * * * *' || controller.cron === '30 4 * * *' || controller.cron === '30 12 * * *') {
+    if (controller.cron === '*/5 * * * *') {
       tasks.push(autoRenderScheduled(env));
     }
-    if (controller.cron === '*/5 * * * *' || controller.cron === '30 4 * * *' || controller.cron === '30 12 * * *') {
+    if (controller.cron === '*/5 * * * *') {
       tasks.push(autoPublishScheduled(env));
     }
     ctx.waitUntil(Promise.all(tasks));
