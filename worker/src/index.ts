@@ -527,7 +527,7 @@ async function testInstagramConnection(env: Env, userId: string): Promise<any> {
 }
 async function processInstagramContainers(env: Env): Promise<void> {
   // Repair links for already-published Reels: Meta media IDs are not Reel shortcodes.
-  const publishedJobs = await db(env, 'publishing_jobs?select=id,user_id,external_id,external_url&platform=eq.instagram&status=eq.succeeded&limit=50');
+  const publishedJobs = await db(env, 'publishing_jobs?select=id,user_id,external_id,external_url&platform=eq.instagram&status=eq.succeeded&limit=5');
   for (const job of publishedJobs || []) {
     try {
       if (!job.external_id) continue;
@@ -548,7 +548,7 @@ async function processInstagramContainers(env: Env): Promise<void> {
     } catch { /* Link repair is best-effort and must not interrupt pending uploads. */ }
   }
 
-  const jobs = await db(env, 'publishing_jobs?select=id,user_id,video_id,external_id&platform=eq.instagram&status=eq.running&limit=20');
+  const jobs = await db(env, 'publishing_jobs?select=id,user_id,video_id,external_id&platform=eq.instagram&status=eq.running&limit=5');
   for (const job of jobs || []) {
     try {
       const config = parseCredentialJson(await readCredential(env, job.user_id, 'instagram'), 'Instagram');
@@ -1169,7 +1169,7 @@ async function autoRenderScheduled(env: Env): Promise<void> {
         encodeURIComponent(user.id) + '&created_at=gte.' + encodeURIComponent(slotStart) + '&limit=1');
       if (slotVideos?.length) continue;
       const scripts = await db(env, 'scripts?select=id,title&user_id=eq.' +
-        encodeURIComponent(user.id) + '&status=eq.draft&order=created_at.asc&limit=50');
+        encodeURIComponent(user.id) + '&status=eq.draft&order=created_at.asc&limit=10');
       for (const script of scripts || []) {
         const prior = await db(env, 'videos?select=id,status&user_id=eq.' +
           encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(script.id) +
@@ -1202,7 +1202,7 @@ async function autoPublishScheduled(env: Env): Promise<void> {
     try {
       const videos = await db(env, 'videos?select=id,script_id,storage_key,status&user_id=eq.' +
         encodeURIComponent(user.id) + '&scheduled_auto_publish=eq.true&created_at=gte.' + encodeURIComponent(slotStart) +
-        '&status=eq.rendered&order=created_at.asc&limit=50');
+        '&status=eq.rendered&order=created_at.asc&limit=5');
       let selected = false;
       for (const video of videos || []) {
         const jobs = await db(env, 'publishing_jobs?select=platform,status,external_id&user_id=eq.' +
