@@ -1158,25 +1158,29 @@ function currentIstSlotStart(now = new Date()): string | null {
 
 async function autoRenderScheduled(env: Env): Promise<void> {
   const slotStart = currentIstSlotStart();
+  console.log('RantLoop auto-render cron entered', new Date().toISOString(), 'slotStart', slotStart);
   if (!slotStart) return;
-  const settings = await db(env, 'automation_settings?select=user_id&enabled=eq.true&auto_publish=eq.true&limit=100');
+  const settings = await db(env, 'automation_settings?select=user_id,enabled,auto_publish&enabled=eq.true&auto_publish=eq.true&limit=100');
+  console.log('RantLoop auto-render eligible settings', (settings || []).length);
   for (const setting of settings || []) {
     const user: User = { id: String(setting.user_id) };
     try {
-      // One new render per scheduled slot. The five-minute cron retries
-      // discovery safely but will not queue a second video for this slot.
-      const slotVideos = await db(env, 'videos?select=id&user_id=eq.' +
+      const slotVideos = await db(env, 'videos?select=id,status,created_at&user_id=eq.' +
         encodeURIComponent(user.id) + '&created_at=gte.' + encodeURIComponent(slotStart) + '&limit=1');
+      console.log('RantLoop auto-render slot videos', user.id, (slotVideos || []).length);
       if (slotVideos?.length) continue;
-      const scripts = await db(env, 'scripts?select=id,title&user_id=eq.' +
+      const scripts = await db(env, 'scripts?select=id,title,status,created_at&user_id=eq.' +
         encodeURIComponent(user.id) + '&status=eq.draft&order=created_at.asc&limit=10');
+      console.log('RantLoop auto-render draft scripts', user.id, (scripts || []).length);
       for (const script of scripts || []) {
         const prior = await db(env, 'videos?select=id,status&user_id=eq.' +
           encodeURIComponent(user.id) + '&script_id=eq.' + encodeURIComponent(script.id) +
           '&order=created_at.desc&limit=1');
         const status = String(prior?.[0]?.status || '');
+        console.log('RantLoop auto-render candidate', script.id, 'prior status', status || 'none');
         if (['queued', 'rendering', 'rendered'].includes(status)) continue;
         const result = await createVoiceoverAndRender(env, user, String(script.id));
+        console.log('RantLoop auto-render creation result', script.id, JSON.stringify(result));
         if (result?.video_id) {
           await db(env, 'videos?id=eq.' + encodeURIComponent(String(result.video_id)) + '&user_id=eq.' + encodeURIComponent(user.id), {
             method: 'PATCH', headers: { Prefer: 'return=minimal' },
