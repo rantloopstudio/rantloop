@@ -1170,7 +1170,7 @@ async function autoRenderScheduled(env: Env): Promise<void> {
       console.log('RantLoop auto-render slot videos', user.id, (slotVideos || []).length);
       if (slotVideos?.length) continue;
       const scripts = await db(env, 'scripts?select=id,title,status,created_at&user_id=eq.' +
-        encodeURIComponent(user.id) + '&status=eq.draft&order=created_at.asc&limit=10');
+        encodeURIComponent(user.id) + '&status=eq.draft&order=created_at.desc&limit=10');
       console.log('RantLoop auto-render draft scripts', user.id, (scripts || []).length);
       for (const script of scripts || []) {
         const prior = await db(env, 'videos?select=id,status&user_id=eq.' +
